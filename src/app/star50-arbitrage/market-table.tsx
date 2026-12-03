@@ -76,7 +76,9 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
     if (field === "predictedRate" || field === "latestSettlementRate") return annualize(n, m?.fundingIntervalHours);
     if ((field === "turnover24h" || field === "openInterestValue") && valid(n)) {
       const factor = c.quoteCurrency === "USDC" ? 1 : snapshot?.usdPerUsdt;
-      return valid(factor) && factor > 0 ? n * factor : null;
+      // Keep the columns sortable when the USDC/USDT bridge is unavailable:
+      // native quote units are still comparable because USDT is a USD peg.
+      return valid(factor) && factor > 0 ? n * factor : n;
     }
     return n;
   };

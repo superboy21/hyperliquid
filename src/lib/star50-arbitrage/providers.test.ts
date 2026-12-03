@@ -64,14 +64,56 @@ describe("market source parsers", () => {
     expect(parseBook(JSON.stringify({ code: "40502", data: {} }), "bitget-spot")).toBeNull();
   });
 
-  test("Bitget rKSTR last price requires the exact spot symbol and a millisecond ticker time", () => {
-    const ticker = (over: object = {}) => JSON.stringify({ code: "00000", data: [{ category: "SPOT", symbol: "RKSTRUSDT", lastPrice: "19.62", ts: "1796297356584", ...over }] });
+  test("Bitget rKSTR last price requires the exact spot symbol and a millisecond ticker time", () => {    const ticker = (over: object = {}) => JSON.stringify({ code: "00000", data: [{ category: "SPOT", symbol: "RKSTRUSDT", lastPrice: "19.62", ts: "1796297356584", ...over }] });
     expect(parseBitgetLast(ticker())).toEqual({ price: 19.62, at: 1796297356584 });
     expect(parseBitgetLast(ticker({ symbol: "KSTRUSDT" }))).toBeNull();
     expect(parseBitgetLast(ticker({ category: "USDT-FUTURES" }))).toBeNull();
     expect(parseBitgetLast(ticker({ lastPrice: "0" }))).toBeNull();
     expect(parseBitgetLast(ticker({ ts: "1796297356" }))).toBeNull();
     expect(parseBitgetLast(JSON.stringify({ code: "40001", data: [] }))).toBeNull();
+  });
+
+  test("USDC/USDT bridge falls back to OKX then Bitget when Binance geo-blocks", async () => {
+    const original = globalThis.fetch;
+    const at = 1796245200123;
+    const binanceDepth = JSON.stringify({ bids: [["1.0013", "1"]], asks: [["1.0014", "1"]] });
+    const okxBook = JSON.stringify({ code: "0", data: [{ bids: [["1.00130", "1", "0", "3"]], asks: [["1.00140", "1", "0", "3"]], ts: String(at) }] });
+    const bitgetBook = JSON.stringify({ code: "00000", data: { b: [[1.0012, 1]], a: [[1.0015, 1]], ts: String(at) } });
+    const respond = (status: number, body: string) => new Response(body, { status, headers: { date: new Date(at).toUTCString() } });
+    try {
+      globalThis.fetch = ((input: string | URL | Request) => {
+        const url = String(typeof input === "object" && "url" in input ? input.url : input);
+        if (url.includes("api.binance.com")) return Promise.resolve(respond(451, "restricted"));
+        if (url.includes("USDC-USDT")) return Promise.resolve(respond(200, okxBook));
+        if (url.includes("symbol=USDCUSDT")) return Promise.resolve(respond(200, bitgetBook));
+        return Promise.reject(new Error("offline"));
+      }) as typeof fetch;
+      const okx = await loadMarketInputs(at);
+      expect(okx.usdcUsdtVenue).toBe("okx");
+      expect(okx.usdcUsdt?.price).toBeCloseTo(1.00135, 12);
+
+      globalThis.fetch = ((input: string | URL | Request) => {
+        const url = String(typeof input === "object" && "url" in input ? input.url : input);
+        if (url.includes("api.binance.com")) return Promise.resolve(respond(451, "restricted"));
+        if (url.includes("USDC-USDT")) return Promise.resolve(respond(503, "down"));
+        if (url.includes("symbol=USDCUSDT")) return Promise.resolve(respond(200, bitgetBook));
+        return Promise.reject(new Error("offline"));
+      }) as typeof fetch;
+      const bitget = await loadMarketInputs(at);
+      expect(bitget.usdcUsdtVenue).toBe("bitget");
+      expect(bitget.usdcUsdt?.price).toBeCloseTo(1.00135, 12);
+
+      globalThis.fetch = ((input: string | URL | Request) => {
+        const url = String(typeof input === "object" && "url" in input ? input.url : input);
+        if (url.includes("api.binance.com")) return Promise.resolve(respond(451, "restricted"));
+        return Promise.reject(new Error("offline"));
+      }) as typeof fetch;
+      const none = await loadMarketInputs(at);
+      expect(none.usdcUsdt).toBeNull();
+      expect(none.usdcUsdtVenue).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   test("failed sources preserve venue placeholders", async () => {
@@ -84,6 +126,7 @@ describe("market source parsers", () => {
         ["binance", null], ["bitget", null], ["okx", null], ["gate", null], ["hyperliquid", null],
       ]);
       expect(inputs.usdcUsdt).toBeNull();
+      expect(inputs.usdcUsdtVenue).toBeNull();
       expect(inputs.rtokenLast).toBeNull();
     } finally {
       globalThis.fetch = original;

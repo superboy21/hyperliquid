@@ -1,4 +1,4 @@
-import type { BookQuote, FxAnchor, MarketInputs, NavRow, Quote, TencentIndexQuote, VenueBook } from "./types";
+import type { BookQuote, FxAnchor, MarketInputs, NavRow, Quote, TencentIndexQuote, VenueBook, VenueId } from "./types";
 
 const TIMEOUT_MS = 8000;
 const NAV_TTL_MS = 120_000;
@@ -93,7 +93,7 @@ export function parseYahoo(body: string, target: number): { quote: Quote | null;
   }
 }
 
-type BookSource = "binance-spot" | "binance" | "bitget-spot" | "bitget" | "okx" | "gate" | "hyperliquid";
+type BookSource = "binance-spot" | "binance" | "bitget-spot" | "bitget" | "okx" | "okx-spot" | "gate" | "hyperliquid";
 
 export function parseBook(body: string, source: BookSource, spotAt?: number): BookQuote | null {
   try {
@@ -117,6 +117,12 @@ export function parseBook(body: string, source: BookSource, spotAt?: number): Bo
       case "okx": {
         const data = json.data?.[0];
         if (json.code !== "0" || (data?.instId !== undefined && data.instId !== "KSTR-USDT-SWAP")) return null;
+        bid = data?.bids?.[0]?.[0]; ask = data?.asks?.[0]?.[0]; time = data?.ts; break;
+      }
+      case "okx-spot": {
+        // OKX omits instId in book responses; the fixed request URL identifies the instrument.
+        const data = json.data?.[0];
+        if (json.code !== "0") return null;
         bid = data?.bids?.[0]?.[0]; ask = data?.asks?.[0]?.[0]; time = data?.ts; break;
       }
       case "gate":
@@ -185,12 +191,28 @@ async function getBook(source: BookSource, url: string, post?: object): Promise<
   } catch { return null; }
 }
 
+/**
+ * Spot USDC/USDT bridge. Binance is the canonical source, but it geo-blocks
+ * (HTTP 451) some hosting regions, so OKX and Bitget act as fallbacks.
+ * Converted values always use USDC = USD, so any of them serves the same role.
+ */
+async function getStableBridge(): Promise<{ quote: BookQuote | null; venue: VenueId | null }> {
+  const [binance, okx, bitget] = await Promise.all([
+    getBook("binance-spot", "https://api.binance.com/api/v3/depth?symbol=USDCUSDT&limit=5"),
+    getBook("okx-spot", "https://www.okx.com/api/v5/market/books?instId=USDC-USDT&sz=5"),
+    getBook("bitget-spot", "https://api.bitget.com/api/v3/market/orderbook?category=SPOT&symbol=USDCUSDT&limit=5"),
+  ]);
+  const candidates: [BookQuote | null, VenueId][] = [[binance, "binance"], [okx, "okx"], [bitget, "bitget"]];
+  for (const [quote, venue] of candidates) if (quote) return { quote, venue };
+  return { quote: null, venue: null };
+}
+
 export async function loadMarketInputs(anchor: number): Promise<MarketInputs> {
-  const [nav, index, fx, usdcUsdt, rtoken, rtokenLast, binance, bitget, okx, gate, hyperliquid] = await Promise.all([
+  const [nav, index, fx, bridge, rtoken, rtokenLast, binance, bitget, okx, gate, hyperliquid] = await Promise.all([
     getNav(),
     fetchBody("https://qt.gtimg.cn/q=sh000688", "gbk").then(parseTencent).catch(() => null),
     yahoo(anchor).catch(() => null),
-    getBook("binance-spot", "https://api.binance.com/api/v3/depth?symbol=USDCUSDT&limit=5"),
+    getStableBridge(),
     getBook("bitget-spot", "https://api.bitget.com/api/v3/market/orderbook?category=SPOT&symbol=RKSTRUSDT&limit=5"),
     getBitgetLast(),
     getBook("binance", "https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol=KSTRUSDT"),
@@ -207,5 +229,6 @@ export async function loadMarketInputs(anchor: number): Promise<MarketInputs> {
     { venue: "hyperliquid", symbol: "xyz:KSTR", quoteCurrency: "USDC", book: hyperliquid },
   ];
   return { nav, index, fx: fx?.quote ?? null, fxAnchor: fx?.anchor ?? null,
-    usdcUsdt, rtoken: { venue: "bitget", symbol: "RKSTRUSDT", quoteCurrency: "USDT", book: rtoken }, rtokenLast, perps };
+    usdcUsdt: bridge.quote, usdcUsdtVenue: bridge.venue,
+    rtoken: { venue: "bitget", symbol: "RKSTRUSDT", quoteCurrency: "USDT", book: rtoken }, rtokenLast, perps };
 }

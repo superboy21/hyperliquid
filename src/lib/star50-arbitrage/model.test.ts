@@ -17,6 +17,7 @@ function inputs(overrides: Partial<MarketInputs> = {}): MarketInputs {
     fxAnchor: { price: 7, at: cutoff - 60_000, targetAt: cutoff },
     index: { price: 1530, previousClose: 1500, at: at("2026-12-03T07:00:24Z") },
     usdcUsdt: book(1.0019, 1.0021),
+    usdcUsdtVenue: "binance",
     rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.5, 21.9)),
     rtokenLast: { price: 19.62, at: now - 1_000 },
     perps: [
