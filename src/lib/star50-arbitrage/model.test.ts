@@ -1,0 +1,171 @@
+import { describe, expect, test } from "bun:test";
+import { buildStar50Snapshot, getAnchorTarget } from "./model";
+import type { BookQuote, MarketInputs, VenueBook } from "./types";
+
+const at = (iso: string) => Date.parse(iso);
+const cutoff = at("2026-12-02T16:00:00Z");
+const now = at("2026-12-03T10:00:00Z");
+const nav = { date: "2026-12-02", nav: 20, marketPrice: 20.03, premiumPct: 0.15 };
+const book = (bid: number, ask: number, time = now - 2_000): BookQuote => ({ bid, ask, price: (bid + ask) / 2, at: time });
+const venue = (v: VenueBook["venue"], symbol: string, quoteCurrency: VenueBook["quoteCurrency"], b: BookQuote | null): VenueBook =>
+  ({ venue: v, symbol, quoteCurrency, book: b });
+
+function inputs(overrides: Partial<MarketInputs> = {}): MarketInputs {
+  return {
+    nav: [nav],
+    fx: { price: 7.07, at: now - 5_000 },
+    fxAnchor: { price: 7, at: cutoff - 60_000, targetAt: cutoff },
+    index: { price: 1530, previousClose: 1500, at: at("2026-12-03T07:00:24Z") },
+    usdcUsdt: book(1.0019, 1.0021),
+    rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.5, 21.9)),
+    rtokenLast: { price: 19.62, at: now - 1_000 },
+    perps: [
+      venue("binance", "KSTRUSDT", "USDT", book(20.9, 21.1)),
+      venue("hyperliquid", "xyz:KSTR", "USDC", book(20.8, 21.0)),
+      venue("okx", "KSTR-USDT-SWAP", "USDT", null),
+    ],
+    ...overrides,
+  };
+}
+
+const estimate = 20 * (7 / 7.07) * (1530 / 1500);
+
+describe("Star 50 estimate and comparisons", () => {
+  test("rolls the UTC anchor at exactly 16:00, including on weekends", () => {
+    expect(getAnchorTarget(cutoff - 1)).toBe(at("2026-12-01T16:00:00Z"));
+    expect(getAnchorTarget(cutoff)).toBe(cutoff);
+    expect(getAnchorTarget(now)).toBe(cutoff);
+    expect(getAnchorTarget(at("2026-12-06T17:00:00Z"))).toBe(at("2026-12-06T16:00:00Z"));
+  });
+
+  test("applies reciprocal USD/CNH and the newest NAV not after the valuation date", () => {
+    const s = buildStar50Snapshot(inputs({
+      nav: [{ ...nav, date: "2026-12-03", nav: 99 }, nav, { ...nav, date: "2026-12-01", nav: 15 }],
+    }), now);
+    expect(s.nav).toEqual(nav);
+    expect(s.issues).toEqual([]);
+    expect(s.fxChangePct).toBeCloseTo(1, 8);
+    expect(s.fxFactor).toBeCloseTo(7 / 7.07, 8);
+    expect(s.appliedIndexPct).toBeCloseTo(2, 8);
+    expect(s.estimatedNav).toBeCloseTo(estimate, 8);
+  });
+
+  test("uses midpoints, converts USDT through 1 / USDCUSDT mid, and leaves USDC unconverted", () => {
+    const s = buildStar50Snapshot(inputs(), now);
+    const usdPerUsdt = 1 / 1.002;
+    expect(s.usdPerUsdt).toBeCloseTo(usdPerUsdt, 12);
+
+    expect(s.spot.symbol).toBe("RKSTRUSDT");
+    expect(s.spot.quote?.price).toBeCloseTo(20.7, 12);
+    expect(s.spot.spreadPct).toBeCloseTo((2.4 / 20.7) * 100, 8);
+    expect(s.spot.usdPrice).toBeCloseTo(20.7 * usdPerUsdt, 12);
+    expect(s.spot.premiumPct).toBeCloseTo((20.7 * usdPerUsdt / estimate - 1) * 100, 8);
+
+    const [binance, hyperliquid, okx] = s.perps;
+    expect(binance.status).toBe("current");
+    expect(binance.usdPrice).toBeCloseTo(21 * usdPerUsdt, 12);
+    expect(binance.premiumPct).toBeCloseTo((21 * usdPerUsdt / estimate - 1) * 100, 8);
+    expect(hyperliquid.usdPrice).toBe(20.9);
+    expect(hyperliquid.premiumPct).toBeCloseTo((20.9 / estimate - 1) * 100, 8);
+    expect(okx.status).toBe("unavailable");
+    expect(okx.symbol).toBe("KSTR-USDT-SWAP");
+    expect(okx.premiumPct).toBeNull();
+  });
+
+  test("prices the spot alternative at the last price with the same USD conversion and NAV", () => {
+    const s = buildStar50Snapshot(inputs(), now);
+    const usd = 19.62 / 1.002;
+    expect(s.spotLast.status).toBe("current");
+    expect(s.spotLast.usdPrice).toBeCloseTo(usd, 12);
+    expect(s.spotLast.premiumPct).toBeCloseTo((usd / estimate - 1) * 100, 8);
+    expect(s.spot.quote?.price).toBeCloseTo(20.7, 12);
+
+    const stale = buildStar50Snapshot(inputs({ rtokenLast: { price: 19.62, at: now - 91_000 } }), now);
+    expect(stale.spotLast.status).toBe("stale");
+    expect(stale.spotLast.premiumPct).toBeNull();
+    const missing = buildStar50Snapshot(inputs({ rtokenLast: null, usdcUsdt: null }), now);
+    expect(missing.spotLast).toEqual({ quote: null, usdPrice: null, premiumPct: null, status: "unavailable" });
+  });
+
+  test("a missing or stale USDCUSDT book blocks only USDT venues", () => {
+    for (const usdcUsdt of [null, book(1.0019, 1.0021, now - 91_000), book(1.0021, 1.0019)]) {
+      const s = buildStar50Snapshot(inputs({ usdcUsdt }), now);
+      expect(s.usdPerUsdt).toBeNull();
+      expect(s.perps[0].quote?.price).toBe(21);
+      expect(s.perps[0].usdPrice).toBeNull();
+      expect(s.perps[0].premiumPct).toBeNull();
+      expect(s.spot.premiumPct).toBeNull();
+      expect(s.perps[1].premiumPct).not.toBeNull();
+    }
+  });
+
+  test("rejects crossed, inconsistent and stale books without affecting other venues", () => {
+    const s = buildStar50Snapshot(inputs({
+      rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(21, 20)),
+      perps: [
+        venue("binance", "KSTRUSDT", "USDT", { bid: 20.9, ask: 21.1, price: 20, at: now }),
+        venue("gate", "KSTR_USDT", "USDT", book(20.9, 21.1, now - 91_000)),
+        venue("hyperliquid", "xyz:KSTR", "USDC", book(20.8, 21.0)),
+      ],
+    }), now);
+    expect(s.spot.status).toBe("unavailable");
+    expect(s.perps[0].status).toBe("unavailable");
+    expect(s.perps[1].status).toBe("stale");
+    expect(s.perps[1].premiumPct).toBeNull();
+    expect(s.perps[2].premiumPct).not.toBeNull();
+  });
+
+  test("lists a placeholder spot card when the rToken feed is absent", () => {
+    const s = buildStar50Snapshot(inputs({ rtoken: null }), now);
+    expect(s.spot).toMatchObject({ venue: "bitget", symbol: "RKSTRUSDT", status: "unavailable", premiumPct: null });
+  });
+
+  test("does not reapply the index session already covered by the NAV", () => {
+    const morning = at("2026-12-03T00:10:00Z");
+    const s = buildStar50Snapshot(inputs({
+      fx: { price: 7.07, at: morning },
+      index: { price: 1530, previousClose: 1500, at: at("2026-12-02T07:00:01Z") },
+    }), morning);
+    expect(s.index?.dailyChangePct).toBeCloseTo(2, 8);
+    expect(s.appliedIndexPct).toBe(0);
+    expect(s.estimatedNav).toBeCloseTo(20 * (7 / 7.07), 8);
+  });
+
+  test("uses a fresh Tencent observation in the session and rejects an old one", () => {
+    const intraday = at("2026-12-03T02:02:00Z");
+    const fx = { price: 7.07, at: intraday };
+    const live = { price: 1515, previousClose: 1500, at: intraday - 10_000 };
+    const ready = buildStar50Snapshot(inputs({ index: live, fx }), intraday);
+    expect(ready.index?.status).toBe("current");
+    expect(ready.appliedIndexPct).toBeCloseTo(1, 8);
+    const stale = buildStar50Snapshot(inputs({ index: { ...live, at: intraday - 181_000 }, fx }), intraday);
+    expect(stale.issues).toContain("index-stale");
+    expect(stale.estimatedNav).toBeNull();
+  });
+
+  test("keeps prior NAV visible but does not estimate without matching valuation date", () => {
+    const s = buildStar50Snapshot(inputs({ nav: [{ ...nav, date: "2026-12-01" }] }), now);
+    expect(s.expectedNavDate).toBe("2026-12-02");
+    expect(s.nav?.date).toBe("2026-12-01");
+    expect(s.issues).toContain("nav-date-mismatch");
+    expect(s.estimatedNav).toBeNull();
+    expect(s.spot.premiumPct).toBeNull();
+    expect(s.perps.every(p => p.premiumPct === null)).toBe(true);
+    expect(s.perps[0].quote?.price).toBe(21);
+  });
+
+  test("rejects a 16:00 candle close, prior-day anchor, and stale FX", () => {
+    const s = buildStar50Snapshot(inputs({
+      fxAnchor: { price: 7, at: cutoff, targetAt: cutoff },
+      fx: { price: 7.07, at: now - 181_000 },
+    }), now);
+    expect(s.issues).toContain("fx-anchor-missing");
+    expect(s.issues).toContain("fx-stale");
+    expect(s.estimatedNav).toBeNull();
+    const wrongDay = buildStar50Snapshot(inputs({
+      fxAnchor: { price: 7, at: cutoff - 86_460_000, targetAt: cutoff - 86_400_000 },
+    }), now);
+    expect(wrongDay.issues).toContain("fx-anchor-missing");
+    expect(wrongDay.estimatedNav).toBeNull();
+  });
+});

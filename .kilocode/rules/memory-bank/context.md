@@ -26,6 +26,24 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 套利观察页 README 与发布核验（2026-12-03）**：README 增加入口、公式、数据源、五家永续与 rKSTR 现货、USDT/USDC 换算及时间和报价限制，保留此前未提交的 OKX 文档内容。最终 `bun test` 1463 pass / 0 fail（6234 断言），`npm run typecheck`、`npm run lint` 与 `npm run build` 均通过；实际推送状态以 Git 历史与远端为准。
+
+- [x] **rKSTR 现货卡默认改为最新价（2026-12-03）**：切换按钮顺序为「按最新价 / 按中间价」，页面加载默认最新价，可切回中间价；永续卡始终用中间价。浏览器实测加载时最新价按钮 `aria-pressed=true`，点击后切到中间价，无 console error。
+
+- [x] **rKSTR 现货卡加「按中间价 / 按最新价」切换（2026-12-03）**：最新价取 Bitget V3 `market/tickers?category=SPOT&symbol=RKSTRUSDT` 的 `lastPrice`，同样用 `1 ÷ USDCUSDT 中间价` 折美元、同一估算净值算折溢价；切换只在页面本地，默认中间价，Bid/Ask/价差仍显示。Bitget 未提供该笔成交时间（V2/V3 fills 对 rKSTR 返回空），页面时间为 ticker 快照时间并注明休市时最新价可能来自较早成交；快照超过 90 秒视为过期。验证：`bun test src/lib/star50-arbitrage` 17 pass，作用域 ESLint 与 typecheck 通过；浏览器点击切换后 `aria-pressed` 正确、折溢价与 API 一致、无 console error。
+
+- [x] **科创 50 套利页改用盘口中间价并扩展到五家永续（2026-12-03）**：取消 Yahoo `KSTR` 与 `USDT-USD`。USDT 折美元改为 `1 ÷ Binance 现货 USDCUSDT 中间价`（USDC 视同 USD）；现货对比改为 Bitget rToken `RKSTRUSDT`（rKSTR/USDT，V3 orderbook）。永续依次为 Binance `KSTRUSDT`、Bitget `KSTRUSDT`、OKX `KSTR-USDT-SWAP`、Gate `KSTR_USDT`（均 USDT 计价、需换算）和 Hyperliquid `xyz:KSTR`（USDC 计价，不换算）。每卡显示中间价、Bid/Ask、价差、美元价、折溢价、来源时间和状态；盘口缺失、交叉或超过 90 秒视为不可用/过期，USDCUSDT 不可用只影响 USDT 计价的卡片。Binance 现货 depth 无事件时间，使用响应 `Date` 头。rToken 在美股休市时盘口很宽（实测价差约 11.6%），中间价因此偏离永续，页面如实显示价差。
+  - **验证**：`bun test src/lib/star50-arbitrage` 15 pass/0 fail（96 断言），作用域 ESLint、typecheck、`npm run build` exit 0；真实 API 六张卡全部 current，独立重算折溢价一致；浏览器刷新后六个合约符号均显示、无 console error、无横向溢出。
+
+- [x] **科创 50 套利观察页预览（2026-12-03）**：首页独立入口 `/star50-arbitrage`，按确认口径 `昨日 NAV × (F₀ ÷ F₁) × (1 + 科创50涨跌幅)`，同一估算值对比 Binance `KSTRUSDT` 最新成交和 KSTR 美股常规盘最新成交。指数只读腾讯 `sh000688`；MoneyDJ 只取下方近 30 日表且验证表头和同日行，Yahoo 提供 KSTR、USD/CNH 和 USDT/USD；FX 锚取最近 16:00 UTC 的前一分钟收盘。永续先换 USD，不假定 USDT 平价；分市场披露来源、时间、闭市和过期。NAV 日期不同、指数无法与基准衔接、FX 缺失或过期不算估值，不把旧价当实时。页面约 30 秒刷新并支持手动刷新；不含下单。
+  - **验证**：`bun test src/lib/star50-arbitrage/model.test.ts src/lib/star50-arbitrage/providers.test.ts` 12 pass/0 fail（67 断言），作用域 ESLint、`npm run typecheck`、`npm run build` 均 exit 0。真实 `/api/star50-arbitrage` HTTP 200，独立重算两项折溢价一致，浏览器实测数据加载和手动刷新，桌面双栏截图、375px 纵向布局无页面横向溢出。页面已在本地浏览器打开，未部署或提交。
+
+- [x] **科创 50 套利观察页设计（2026-12-03；未实施）**：拟首页独立入口 `/star50-arbitrage`，共同估算净值下并列 Binance `KSTRUSDT` 永续与美股 KSTR 现货折溢价。净值仅取 MoneyDJ 下方「近30日淨值」的美东估值日行；Yahoo 优先取 `KSTR`、`USDCNH=X`、`000688.SS` 和 USDT 换美元用的 `USDT-USD`，匿名实测四符号均 HTTP 200，`000688.SS` 点位、昨收和涨跌幅与腾讯复核一致，FX 有目标分钟。Binance `aggTrades` 和 `premiumIndex` 实测 HTTP 200。折溢价为同币种市价/估算净值−1；用户原式正向乘 USD/CNH 涨幅，与美元资产折算应乘反向汇率的口径不同，默认选项待确认。净值日与最近 16:00 UTC 不对齐、休市、缺分钟和报价过期不能伪装为实时溢价。无应用代码改动。
+
+- [x] **global-stock-data 的 USD/CNH 来源复核（2026-12-03；未实施）**：仓库 `stock_kline_yahoo()` 使用 Yahoo v8 chart、返回当地时区字符串且不返回最新报价元数据。Node 直测 `USDCNH=X` 与 `CNH=X` 的免 Key 分钟接口均 HTTP 200，有最新价及时间戳，且覆盖 2026-12-02 16:00 UTC 附近；按 UTC epoch 对齐、不用 `16:00` 起始 K 线的收盘价作时点值。Yahoo 条款限制未经授权的自动采集，不作为页面默认数据源；仓库的东财封装仍是同一上游，官方宏观源不能提供所需的 CNH 分钟报价。东财 `trends2/get` 本轮继续返回目标分钟，最新价接口再次断连。无应用代码改动。
+
+- [x] **科创 50 数据源复核与 KSTR NAV 取数要求（2026-12-03；未实施）**：KSTR 改以 MoneyDJ `Basic0003?etfid=KSTR` 下方「近30日淨值」为取数规范，按美股估值日期匹配同一行的「淨值」「折溢價(%)」，不读上方摘要、不把旧行标成今天。Node 实测原始 HTML HTTP 200，`Repeater1`/`Repeater2` 各 15 条，最新行为 2026-12-02，2026-12-03 行尚未返回。远程核对 `simonlin1212/a-stock-data` 源码：腾讯 `sh000688` 快照可作科创 50 首选候选，东财作独立回退；腾讯日线及两域名的 5 分钟线实测有 `sh000688`，另一个分钟线域名断连。该项目不提供 USD/CNH 现货或 16:00 UTC 历史接口，仍沿用单独的汇率数据方案。本轮未修改应用代码。
+
 - [x] **`/search` 结果表头防止逐字换行（2026-12-03）**：当前结算周期、买卖价差操作和策略全选按钮保持横排，窄表仍在容器内横向滚动；未改变结算数据或表格操作。浏览器实测 360px 表格容器：Top 表头由 116px 降至 63px，结算周期由六行变为一行；Impact 模式保持一行。
 
 - [x] **OKX `/search` 加入 CM 永续和 UM X 合约（2026-12-03）**：只纳入在线加密币本位逆向 `SWAP` 和 `FUTURES` 中 `ruleType=xperp` 的 USD UM X 合约，按实时目录发现各币种并保留精确 `instId`；普通交割、盘前 X、非币标的不纳入。新合约使用 USD 指数；列表以专属名称/到期日区分，支持完整 ID 精确搜索。CM 的实时/Impact 盘口按各档价格用 USD 面值换算，组合资金收益按固定 USD 面值累计；UM X 沿用线性换算。原 USDT 永续及 `/funding` 范围不变。实测实时目录：15 个币种同时有 CM 与 X，168 个币种有 X；本地页面验证 BTC/ETH 列表，BTC 两类新合约的 K 线与实时盘口均打开。

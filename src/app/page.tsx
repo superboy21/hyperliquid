@@ -54,6 +54,14 @@ const TOOLS: ToolEntry[] = [
     accent: "violet",
     iconPath: "M7 7h11m0 0-3-3m3 3-3 3M17 17H6m0 0 3 3m-3-3 3-3",
   },
+  {
+    href: "/star50-arbitrage",
+    name: "科创50套利观察",
+    description: "对比 KSTR 估算净值与现货、Binance 永续价格，观察折溢价。",
+    actionLabel: "打开观察页面",
+    accent: "blue",
+    iconPath: "M3 17l6-6 4 4 8-8M15 7h6v6",
+  },
 ];
 
 export default function Home() {
@@ -93,7 +101,7 @@ export default function Home() {
             <span className="bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent"> 数据分析工具</span>
           </h1>
           <p className="mx-auto max-w-2xl text-xl text-gray-400">
-            聚合七家交易所资金费率，提供资金费率监控与现货 / 永续组合分析，帮助你更快发现市场机会。
+            观察交易所资金费率、现货与永续组合，以及科创50相关市场的折溢价。
           </p>
         </div>
 
@@ -165,7 +173,7 @@ export default function Home() {
               </svg>
             </div>
             <h3 className="mb-2 font-semibold text-white">实时数据</h3>
-            <p className="text-sm text-gray-500">每 5 分钟自动刷新，尽量保证数据时效。</p>
+            <p className="text-sm text-gray-500">自动刷新市场数据，具体时效请以各页面显示为准。</p>
           </div>
           <div>
             <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-purple-500/10">

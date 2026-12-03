@@ -6,6 +6,7 @@
 
 - **七交易所资金费率监控**：追踪 Hyperliquid、Gate.io、Binance、OKX、Lighter、Bitget 和 Bybit 的永续合约资金费率
 - **Spot/Perp 组合分析**：统一搜索七家交易所的现货与永续市场，按选择顺序分析 Perp/Perp、Spot/Spot 或混合价差与比率；现货侧涵盖价格、成交额、波动率与盘口价差
+- **科创50套利观察**：`/star50-arbitrage` 以 KSTR 估算净值为基准，对比 Bitget rKSTR 现货和五家交易所 KSTR 永续的折溢价
 - **A/B 合成盘口**：`/search` 的价差/比率组合图可一键「显示合成盘口」，左侧 A 腿、右侧 B 腿紧凑五档，中间按买入（买 A / 卖 B）与卖出（卖 A / 买 B）给出 USD 等名义段与累计 USDT；USD 计价按 1:1 等价，不做汇率换算
 - **Impact 策略推荐**：基于 Impact 执行价自动枚举跨市场买低卖高组合，展示数量可配置，支持套利空间、手续费、Spot 只能买与收敛天数即时筛选，并给出扣费后收益、美元收益、年化收益率，以及组合资金费率（可选 2 天/最新结算/预测/7 天/30 天均值）与成本（Impact 价差、最优买卖价差）列
 - **RPI 盘口模式**：Binance、Gate.io、Bitget、Bybit、OKX 支持读取含 RPI（Retail Price Improvement）订单的盘口计算 Impact，端点失败时回退普通盘口并提示
@@ -31,6 +32,8 @@ src/
 ├── app/                    # Next.js App Router
 │   ├── funding/            # 资金费率监控页面
 │   ├── search/             # 跨交易所搜索与 Spot/Perp 组合分析页面
+│   ├── star50-arbitrage/   # 科创50与 KSTR 折溢价观察页面
+│   ├── api/star50-arbitrage/ # 估算净值与盘口聚合接口
 │   ├── api/spot/[exchange] # 七交易所现货公开市场严格代理
 │   ├── api/bitget/         # Bitget V3 UTA 公开市场 API 服务端代理
 │   ├── layout.tsx          # 根布局
@@ -52,6 +55,7 @@ src/
 │   ├── lighter.ts          # Lighter API 封装
 │   ├── search.ts           # 跨交易所搜索逻辑
 │   ├── search-candles.ts   # 搜索图表数据获取
+│   ├── star50-arbitrage/   # 数据源解析、日期校验与折溢价计算
 │   ├── spot-search.ts      # 现货列表、标准化身份与渐进详情
 │   ├── spot-search-candles.ts # 现货 K 线获取与标准化
 │   ├── spot-impact-price.ts   # 现货盘口冲击价差
@@ -147,6 +151,20 @@ bun start
 
 ## 功能详解
 
+### 科创50套利观察
+
+从首页进入 `/star50-arbitrage`，以同一估算净值观察 Bitget rKSTR/USDT 现货，以及 Binance、Bitget、OKX、Gate 和 Hyperliquid 的 KSTR 永续折溢价：
+
+```text
+估算净值（USD/份）= 昨日 KSTR 净值 × (F₀ ÷ F₁) × (1 + 科创50涨跌幅)
+折溢价 = 市场美元价格 ÷ 估算净值 − 1
+```
+
+- **数据源**：KSTR 日终净值来自 MoneyDJ「近30日淨值」表；科创50指数来自腾讯；USD/CNH 来自 Yahoo Finance。F₀ 取上一个 16:00 UTC 前一分钟的收盘价作为近似，F₁ 为最新汇率。净值日期或指数日期与基准不能衔接时不显示估算值；当对应 A 股收盘已包含在净值中，不重复应用该日涨跌幅。
+- **市场对比**：Bitget `RKSTRUSDT` 现货默认用 ticker 最新价，可切换盘口中间价；永续使用 Binance `KSTRUSDT`、Bitget `KSTRUSDT`、OKX `KSTR-USDT-SWAP`、Gate `KSTR_USDT` 和 Hyperliquid `xyz:KSTR` 的买一卖一中间价。各卡展示 Bid、Ask、价差、来源时间与状态。
+- **美元换算**：USDT 价格除以 Binance 现货 USDC/USDT 买卖中间价；USDC 按 1 USD 处理。换算报价缺失或过期时，不发布 USDT 市场的折溢价。
+- **刷新与限制**：页面约每 30 秒刷新，也可手动刷新。无效、交叉或过期盘口不发布折溢价；Bitget 最新价显示的是 ticker 快照时间，并非该笔成交时间，休市期间最新价可能较旧。中间价不保证可成交，计算未包含手续费、滑点或资金费率，仅供观察，不提供自动交易。
+
 ### 资金费率监控
 
 Hyperliquid 市场包含两类资产；其余交易所展示各自支持的永续合约：
@@ -183,7 +201,16 @@ HIP-3 市场由 API 动态发现，不设硬编码列表；当前启用的 dex �
 
 搜索首次加载七家交易所的基础市场列表；只有在输入搜索条件并产生结果后才渐进获取详情字段，K 线、历史资金费率及组合图表则在点击结果后按需加载。
 
-OKX 搜索保留原有 USDT 永续，并动态纳入在线的加密币本位永续（CM）和 USD 本位 X 合约（UM X）。同币种各合约独立展示，可用币种、显示名或完整 OKX 合约 ID 查询。X 合约虽有到期日，但有资金费率；仅开放 OKX 标记为 `xperp` 的合约，普通交割合约和盘前 X 合约不纳入。`/funding` 的 OKX 列表范围不变。
+### OKX CM 永续与 UM X 合约
+
+`/search` 保留原有 USDT 永续，并动态纳入 OKX 在线的**加密币本位永续（CM）**与 **USD 本位 X 合约（UM X）**。同币种的各类合约独立展示；可用币种、显示名或完整 OKX 合约 ID 搜索。
+
+- **CM 永续**：逆向、币本位结算。实时与 Impact 盘口数量按每档价格把固定 USD 合约面值换算为基础币数量。
+- **UM X 合约**：USD 本位线性交割永续，按 `ruleType=xperp` 动态发现。虽有到期日，但采用与永续合约一致的资金费率机制。
+- **范围边界**：不纳入普通到期交割的 CM/UM 合约、盘前 X 合约及非加密币标的。`/funding` 的 OKX 列表仍为 USDT 永续。
+- **分析口径**：CM 的组合资金收益按固定 USD 面值 × 结算费率计算；UM X 与线性合约仍按结算价格/入场价格加权。
+
+OKX 市场范围由公共 API 实时发现，不设硬编码币种名单；上线或下线会自动同步到搜索结果。
 
 支持组合图表语法：
 - `ETH-BTC`：价差图（Spread）
@@ -352,6 +379,17 @@ Invoke-WebRequest "http://localhost:3000/api/spot/binance?action=list"
 - 所有贡献者
 
 ## 更新日志
+
+### v2026.12.03
+- 首页新增「科创50套利观察」入口：按美元汇率反向调整后的 KSTR 估算净值，对比 rKSTR 现货和五家交易所永续；现货可在最新价与中间价之间切换，默认最新价
+- `/search` 新增 OKX 加密币本位永续（CM）与 USD 本位 X 合约（UM X），同币种各合约独立展示并支持精确合约 ID 搜索
+- 仅纳入在线加密 CM 永续与 `ruleType=xperp` 的 UM X；排除普通到期交割合约、盘前 X 与非加密币标的，`/funding` 保持 USDT 永续范围
+- CM/UM X 实时盘口、Impact 与组合资金收益按各自合约类型和 USD 面值处理
+- 搜索结果表头保持横排，避免“当前结算周期”等标题逐字换行导致标题栏过高
+- 验证通过：1445 项 Bun 测试、TypeScript 类型检查、ESLint，以及 BTC/ETH 搜索与两类合约 K 线/盘口浏览器实测
+
+### v2026.10.24
+- 单市场与组合盘口新增最佳点差、VWAP 点差及可调报价币预算（1,000/3,000/5,000/10,000/自定义），实时与合成盘口均支持
 
 ### v2026.10.23
 - `/search` 价差/比率组合图新增「显示合成盘口」：左 A 腿、中间买入=买 A 卖 B / 卖出=卖 A 买 B、右 B 腿，紧凑五档
