@@ -177,7 +177,6 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
     fx,
     fxAnchor,
     usdcUsdt,
-    usdcUsdtVenue: usdcUsdt ? inputs.usdcUsdtVenue ?? null : null,
     usdPerUsdt,
     fxChangePct,
     fxFactor,

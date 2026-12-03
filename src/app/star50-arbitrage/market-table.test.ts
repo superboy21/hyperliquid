@@ -21,7 +21,7 @@ describe("STAR50 market table presentation", () => {
     const snapshot: Star50Snapshot = {
       spot, perps: [hl, binance], spotLast: { quote: null, usdPrice: null, premiumPct: null, status: "unavailable" }, asOf: 1, issues: [], usdPerUsdt: 1,
       nav: null, expectedNavDate: "1970-01-01", anchorTargetAt: 0,
-      fx: null, fxAnchor: null, usdcUsdt: null, usdcUsdtVenue: null, fxChangePct: null, fxFactor: null,
+      fx: null, fxAnchor: null, usdcUsdt: null, fxChangePct: null, fxFactor: null,
       index: null, appliedIndexPct: null, estimatedNav: null,
       metrics: { "hyperliquid:xyz:KSTR": metrics },
     };
@@ -48,31 +48,5 @@ describe("STAR50 market table presentation", () => {
     const zero = { ...snapshot, metrics: { "hyperliquid:xyz:KSTR": { ...metrics, predictedRate: 0 } } };
     const zeroHtml = renderToStaticMarkup(createElement(MarketTable, { snapshot: zero, old: false }));
     expect(zeroHtml).toContain('class="block text-[10px] text-gray-500">0.0000%</span>');
-  });
-
-  test("turnover and open interest stay sortable when the USDC/USDT bridge is missing", () => {
-    const comparison = (venue: Comparison["venue"], symbol: string, quoteCurrency: Comparison["quoteCurrency"]): Comparison => ({
-      venue, symbol, quoteCurrency, quote: { price: 10, bid: 9, ask: 11, at: 1 }, spreadPct: 1,
-      usdPrice: null, premiumPct: null, status: "current",
-    });
-    const metrics = (turnover24h: number, openInterestValue: number): Star50MarketMetrics => ({
-      last: null, indexPrice: null, change24hPct: null, premiumIndexPct: null, turnover24h, openInterestValue,
-      fundingIntervalHours: null, predictedRate: null, latestSettlementRate: null,
-      average2d: null, average7d: null, average30d: null,
-    });
-    const snapshot: Star50Snapshot = {
-      spot: comparison("bitget", "RKSTRUSDT", "USDT"), perps: [comparison("hyperliquid", "xyz:KSTR", "USDC")],
-      spotLast: { quote: null, usdPrice: null, premiumPct: null, status: "unavailable" },
-      asOf: 1, issues: [], usdPerUsdt: null,
-      nav: null, expectedNavDate: "1970-01-01", anchorTargetAt: 0,
-      fx: null, fxAnchor: null, usdcUsdt: null, usdcUsdtVenue: null, fxChangePct: null, fxFactor: null,
-      index: null, appliedIndexPct: null, estimatedNav: null,
-      metrics: { "bitget:RKSTRUSDT": metrics(500, 5), "hyperliquid:xyz:KSTR": metrics(900, 50) },
-    };
-    const html = renderToStaticMarkup(createElement(MarketTable, { snapshot, old: false }));
-    // Default sort is 24h turnover descending; without a bridge the USDT row must still compare.
-    expect(html.indexOf("xyz:KSTR")).toBeLessThan(html.indexOf("RKSTR/USDT"));
-    expect(html).toContain('title="24h成交额 · USDT">500.00</td>');
-    expect(html).toContain('title="持仓价值 · USDT">5.00</td>');
   });
 });

@@ -74,8 +74,6 @@ export interface MarketInputs {
   fxAnchor: FxAnchor | null;
   /** Spot USDC/USDT book (USDT per USDC); USDC is treated as USD. */
   usdcUsdt: BookQuote | null;
-  /** Venue that supplied the USDC/USDT bridge; Binance first, then OKX, then Bitget. */
-  usdcUsdtVenue: VenueId | null;
   /** Bitget Reality token spot RKSTRUSDT (rKSTR/USDT). */
   rtoken: VenueBook | null;
   /** Bitget RKSTRUSDT ticker last price; `at` is the ticker snapshot time (trade time is not published). */
@@ -117,8 +115,6 @@ export interface Star50Snapshot {
   fx: Quote | null;
   fxAnchor: FxAnchor | null;
   usdcUsdt: BookQuote | null;
-  /** Venue that supplied the USDC/USDT bridge shown in the inputs panel. */
-  usdcUsdtVenue: VenueId | null;
   /** USD per 1 USDT = 1 ÷ USDCUSDT midpoint; null when the USDCUSDT book is unusable. */
   usdPerUsdt: number | null;
   /** USD/CNH change, in percentage points. Not the applied USD conversion. */

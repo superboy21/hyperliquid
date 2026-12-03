@@ -26,6 +26,9 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 的 Binance 改为浏览器直连（2026-12-04）**：部署机 IP 被 Binance 返回 451，`/search` 之所以正常是因为其 Binance 请求由浏览器直连。现将科创 50 的 Binance 盘口、USDC/USDT 换算、成交额/持仓价值/资金费率统计与 Impact 深度全部改由浏览器直连 `fapi.binance.com` / `api.binance.com`，再用 `mergeClientBinance` / `mergeClientBinanceImpact` 合并进服务端快照；同时移除上一版的 OKX/Bitget 换算回退与按原报价币排序的兜底。
+  - **验证**：新增 `client-binance.test.ts` 与 `client-binance-impact.test.ts`；`bun test`、typecheck、lint、生产构建通过；浏览器实测 Binance 行恢复且成交额排序正确，网络面板确认直连 Binance，无 console error。
+
 - [x] **修复部署版科创 50 成交额/持仓价值无法排序（2026-12-03）**：部署环境访问 Binance 现货 `USDCUSDT` 返回 451（地域限制），`usdPerUsdt` 为 `null`，导致所有 USDT 行的换算值为空，两列只剩 Hyperliquid 一个数值，点击排序无变化。现改为现货 USDC/USDT 按 Binance → OKX → Bitget 顺序回退取中间价，并在换算仍缺失时按原报价币数值排序；`计算依据` 面板的来源标签显示实际取价的交易所。
   - **验证**：新增 provider 回退测试与表格无桥接排序测试；`bun test`、typecheck、lint、生产构建全部通过；用拦截 451 的本地脚本确认 `bridgeVenue=okx` 且成交额按降序输出。
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EstimateIssue, QuoteStatus, Star50Snapshot } from "@/lib/star50-arbitrage/types";
+import { fetchClientBinance, mergeClientBinance } from "@/lib/star50-arbitrage/client-binance";
 import MarketTable from "./market-table";
 
 const issues: Record<EstimateIssue, string> = {
@@ -65,12 +66,25 @@ export default function Dashboard() {
     controller.current = request;
     setLoading(true);
     try {
-      const response = await fetch("/api/star50-arbitrage", { cache: "no-store", signal: request.signal });
-      if (!response.ok) throw new Error("Request failed");
-      const data: Star50Snapshot = await response.json();
+      // Binance geo-blocks the deployment host but allows browser requests, so
+      // its book, USDC/USDT bridge and statistics are fetched from this client
+      // and merged into the server-built snapshot. The server snapshot stays
+      // authoritative whenever the browser lane has no fresher data.
+      const [snapshotResult, binanceResult] = await Promise.allSettled([
+        fetch("/api/star50-arbitrage", { cache: "no-store", signal: request.signal }).then(async (response) => {
+          if (!response.ok) throw new Error("Request failed");
+          return await response.json() as Star50Snapshot;
+        }),
+        fetchClientBinance(Date.now(), request.signal),
+      ]);
+      if (snapshotResult.status === "rejected") throw snapshotResult.reason;
+      const at = Date.now();
+      const data = binanceResult.status === "fulfilled"
+        ? mergeClientBinance(snapshotResult.value, binanceResult.value, at)
+        : snapshotResult.value;
       if (mounted.current) {
         setSnapshot(data);
-        setNow(Date.now());
+        setNow(at);
         setError(false);
       }
     } catch {
@@ -97,8 +111,6 @@ export default function Dashboard() {
 
   const validEstimate = !error && snapshot?.estimatedNav != null && snapshot.issues.length === 0;
   const shown = snapshot;
-  const venueLabel: Record<string, string> = { binance: "Binance", bitget: "Bitget", okx: "OKX", gate: "Gate.io", hyperliquid: "Hyperliquid" };
-  const bridgeSource = shown?.usdcUsdtVenue ? venueLabel[shown.usdcUsdtVenue] ?? shown.usdcUsdtVenue : "—";
   const appliedDiffers = shown?.index && shown.appliedIndexPct != null && Math.abs(shown.index.dailyChangePct - shown.appliedIndexPct) > 0.00001;
   return (
     <div className="overflow-hidden">
@@ -140,7 +152,7 @@ export default function Dashboard() {
             <div className="sm:pr-5"><Detail label="昨日官方净值" source="MoneyDJ" value={`${number(shown?.nav?.nav)} USD`}><p>净值日期 {shown?.nav?.date ?? "—"}</p><p>MoneyDJ 当日折溢价 {percent(shown?.nav?.premiumPct)} · 非本页估算</p><p>预期日期 {shown?.expectedNavDate ?? "—"} · 近30日净值数据</p></Detail></div>
             <div className="sm:pl-5 lg:px-5"><Detail label="USD / CNH" source="Yahoo Finance" value={number(shown?.fx?.price)}><p>F₀ 基准 {number(shown?.fxAnchor?.price)} · {time(shown?.fxAnchor?.at)}</p><p>F₀ 为 15:59 分钟收盘，近似 16:00 UTC</p><p>F₁ 最新 {time(shown?.fx?.at)}{shown?.fx && ` · ${age(shown.fx.at, now)}`}</p><p>汇率涨跌 {percent(shown?.fxChangePct)} · 应用系数 {number(shown?.fxFactor, 6)}</p></Detail></div>
             <div className="sm:pr-5 lg:px-5"><Detail label="科创50指数" source="腾讯" value={number(shown?.index?.price, 2)}><p>行情涨跌 {percent(shown?.index?.dailyChangePct)} · 应用涨跌 {percent(shown?.appliedIndexPct)}</p><p>{shown?.index ? statusText[shown.index.status] : "暂无数据"} · {time(shown?.index?.at)}{shown?.index && ` · ${age(shown.index.at, now)}`}</p>{appliedDiffers && <p className="text-violet-300">净值已包含部分指数表现，应用涨跌与行情涨跌不同。</p>}</Detail></div>
-            <div className="sm:pl-5"><Detail label="USDC / USDT · 现货" source={bridgeSource} value={`${number(shown?.usdcUsdt?.price, 6)} USDT`}><p>中间价 · Bid {number(shown?.usdcUsdt?.bid, 6)} / Ask {number(shown?.usdcUsdt?.ask, 6)}</p><p>1 USDT = {number(shown?.usdPerUsdt, 6)} USD · USDC 按 USD 计算</p><p>{time(shown?.usdcUsdt?.at)}{shown?.usdcUsdt && ` · ${age(shown.usdcUsdt.at, now)}`}</p></Detail></div>
+            <div className="sm:pl-5"><Detail label="USDC / USDT · Binance 现货" source="Binance" value={`${number(shown?.usdcUsdt?.price, 6)} USDT`}><p>中间价 · Bid {number(shown?.usdcUsdt?.bid, 6)} / Ask {number(shown?.usdcUsdt?.ask, 6)}</p><p>1 USDT = {number(shown?.usdPerUsdt, 6)} USD · USDC 按 USD 计算</p><p>{time(shown?.usdcUsdt?.at)}{shown?.usdcUsdt && ` · ${age(shown.usdcUsdt.at, now)}`}</p></Detail></div>
           </div>
         </section>
         <p className="mt-6 text-xs leading-relaxed text-gray-400">仅供市场观察，不代表可执行的套利收益。估算净值并非官方净值，价格未计入交易费用、滑点及资金费率。休市价格仅供参考。</p>

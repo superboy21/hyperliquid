@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Comparison, Star50Impact, Star50MarketMetrics, Star50Snapshot } from "@/lib/star50-arbitrage/types";
 import { compareLastPrice } from "@/lib/star50-arbitrage/model";
+import { loadClientBinanceImpact, mergeClientBinanceImpact } from "@/lib/star50-arbitrage/client-binance-impact";
 import { formatAnnualizedRate } from "@/lib/types";
 import { toDisplaySymbol } from "@/lib/symbol-mapping";
 
@@ -41,9 +42,18 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
   useEffect(() => {
     if (mode !== "impact" || !snapshot || old) return;
     const controller = new AbortController();
-    fetch(`/api/star50-arbitrage/impact?notional=${budget}`, { cache: "no-store", signal: controller.signal })
-      .then((response) => { if (!response.ok) throw new Error("impact"); return response.json() as Promise<Star50Impact>; })
-      .then((data) => { if (!controller.signal.aborted) setImpactResult({ snapshot, budget, revision, data, error: false }); })
+    // Binance fapi is blocked at the deployment host but reachable from the
+    // browser (same direct-first lane /search uses), so fetch its depth here
+    // and merge it over the server map which omits a reachable value.
+    Promise.all([
+      fetch(`/api/star50-arbitrage/impact?notional=${budget}`, { cache: "no-store", signal: controller.signal })
+        .then((response) => { if (!response.ok) throw new Error("impact"); return response.json() as Promise<Star50Impact>; }),
+      loadClientBinanceImpact(budget, controller.signal),
+    ])
+      .then(([data, binance]) => {
+        if (controller.signal.aborted) return;
+        setImpactResult({ snapshot, budget, revision, data: binance === null ? data : mergeClientBinanceImpact(data, binance), error: false });
+      })
       .catch(() => { if (!controller.signal.aborted) setImpactResult({ snapshot, budget, revision, data: null, error: true }); });
     return () => controller.abort();
   }, [mode, budget, snapshot, old, revision]);
@@ -76,9 +86,7 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
     if (field === "predictedRate" || field === "latestSettlementRate") return annualize(n, m?.fundingIntervalHours);
     if ((field === "turnover24h" || field === "openInterestValue") && valid(n)) {
       const factor = c.quoteCurrency === "USDC" ? 1 : snapshot?.usdPerUsdt;
-      // Keep the columns sortable when the USDC/USDT bridge is unavailable:
-      // native quote units are still comparable because USDT is a USD peg.
-      return valid(factor) && factor > 0 ? n * factor : n;
+      return valid(factor) && factor > 0 ? n * factor : null;
     }
     return n;
   };
