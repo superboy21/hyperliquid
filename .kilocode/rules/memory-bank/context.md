@@ -26,6 +26,8 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 表格与 `/search` 返回按钮发布（2026-12-03）**：提交 `738fc3e` 已推送 `origin/main`，覆盖横向对比表、市场统计、Impact 深度接口、60 秒刷新、报价币后缀清理和搜索页返回首页入口。发布前 `bun test` 1473 pass / 0 fail、typecheck、lint 与生产构建通过；远端 `main` 已核验为该提交。本机 Git 代理 `127.0.0.1:10808` 不可用，推送使用直连。
+
 - [x] **`/search` 增加返回首页按钮（2026-12-03）**：页头导航新增「← 返回工具首页」，保留「资金费率监控」；仅新增链接，不改变搜索、图表或数据行为。浏览器加载无 console error。
   - **验证**：作用域 ESLint 与 typecheck 通过。
 
