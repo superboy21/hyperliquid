@@ -20,7 +20,7 @@ describe("STAR50 market table presentation", () => {
     };
     const snapshot: Star50Snapshot = {
       spot, perps: [hl, binance], spotLast: { quote: null, usdPrice: null, premiumPct: null, status: "unavailable" }, asOf: 1, issues: [], usdPerUsdt: 1,
-      nav: null, expectedNavDate: "1970-01-01", anchorTargetAt: 0,
+      nav: null, expectedNavDate: "1970-01-01", anchorTargetAt: 0, navFallback: false,
       fx: null, fxAnchor: null, usdcUsdt: null, fxChangePct: null, fxFactor: null,
       index: null, appliedIndexPct: null, estimatedNav: null,
       metrics: { "hyperliquid:xyz:KSTR": metrics },

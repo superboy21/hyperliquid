@@ -26,6 +26,9 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 净值回退，消除每日与周末的空窗（2026-12-04）**：`expectedNavDate` 在北京时间 0:00 后移一天，而美股 ETF 的当日净值要等美股收盘（21:00 UTC 后）才公布，导致每天 16:00–22:00 UTC 及整个周末都报 `nav-date-mismatch`。现新增 `selectNav`：目标净值日无数据且落后不超过 4 个自然日时，改用最新已公布净值估算，并把 `anchorTargetAt` 对齐到该净值当天的 16:00 UTC；`providers.parseYahoo` 改为返回最近 6 个估值日的 15:59 UTC 锚点列表（Yahoo 1m 上限 8 天，范围调为 `7d`）。指数「已包含于净值」的判断改用实际净值日期。页面新增「基于 X 净值」标注与目标净值日。
+  - **验证**：`bun test` 1483 通过、typecheck、lint、生产构建通过；本地 API 与浏览器实测 `fallback=true`、`issues=[]`、估算净值 19.7141、汇率基准 2026-12-02 16:00 UTC。
+
 - [x] **科创 50 的 Binance 改为浏览器直连（2026-12-04）**：部署机 IP 被 Binance 返回 451，`/search` 之所以正常是因为其 Binance 请求由浏览器直连。现将科创 50 的 Binance 盘口、USDC/USDT 换算、成交额/持仓价值/资金费率统计与 Impact 深度全部改由浏览器直连 `fapi.binance.com` / `api.binance.com`，再用 `mergeClientBinance` / `mergeClientBinanceImpact` 合并进服务端快照；同时移除上一版的 OKX/Bitget 换算回退与按原报价币排序的兜底。
   - **验证**：新增 `client-binance.test.ts` 与 `client-binance-impact.test.ts`；`bun test`、typecheck、lint、生产构建通过；浏览器实测 Binance 行恢复且成交额排序正确，网络面板确认直连 Binance，无 console error。
 

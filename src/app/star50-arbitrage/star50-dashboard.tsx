@@ -133,12 +133,14 @@ export default function Dashboard() {
         <section aria-labelledby="estimate-heading" className="mt-7 rounded-lg border border-gray-700 bg-gray-800/70 p-5 sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div>
-              <div className="flex flex-wrap items-center gap-2"><h2 id="estimate-heading" className="text-sm font-medium text-gray-200">共同参考 · KSTR 估算净值</h2><span className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-xs text-violet-300">非官方净值</span></div>
+              <div className="flex flex-wrap items-center gap-2"><h2 id="estimate-heading" className="text-sm font-medium text-gray-200">共同参考 · KSTR 估算净值</h2><span className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-xs text-violet-300">非官方净值</span>{!error && shown?.navFallback && <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300" title={`${shown.expectedNavDate} 的净值尚未公布，暂用 ${shown.nav?.date ?? "上一份"} 净值估算`}>基于 {shown.nav?.date ?? "上一份"} 净值</span>}</div>
               <div className="mt-5 flex items-baseline gap-2"><span className="font-mono text-4xl font-semibold tracking-tight text-white sm:text-5xl">{validEstimate ? number(shown?.estimatedNav) : "—"}</span><span className="text-sm text-gray-400">USD / 份</span></div>
               <p className="mt-3 text-xs leading-relaxed text-gray-400">昨日 NAV × (F₀ ÷ F₁) × (1 + 科创50涨跌幅)</p>
+              {validEstimate && shown?.navFallback && <p className="mt-2 text-xs leading-relaxed text-amber-300">目标净值日 {shown.expectedNavDate} 尚未公布（美股收盘后更新），暂用 {shown.nav?.date} 净值，汇率基准同步取该日 15:59 UTC。</p>}
             </div>
             <div className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-3 text-xs leading-6 text-gray-400">
               <p>净值日期 <span className="ml-2 font-mono text-gray-200">{shown?.nav?.date ?? "—"}</span></p>
+              <p>目标净值日 <span className="ml-2 font-mono text-gray-200">{shown?.expectedNavDate ?? "—"}</span></p>
               <p>汇率基准 <span className="ml-2 font-mono text-gray-200">{time(shown?.anchorTargetAt)}</span></p>
             </div>
           </div>

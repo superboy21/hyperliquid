@@ -15,6 +15,7 @@ function inputs(overrides: Partial<MarketInputs> = {}): MarketInputs {
     nav: [nav],
     fx: { price: 7.07, at: now - 5_000 },
     fxAnchor: { price: 7, at: cutoff - 60_000, targetAt: cutoff },
+    fxAnchors: [{ price: 7, at: cutoff - 60_000, targetAt: cutoff }],
     index: { price: 1530, previousClose: 1500, at: at("2026-12-03T07:00:24Z") },
     usdcUsdt: book(1.0019, 1.0021),
     rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.5, 21.9)),
@@ -152,10 +153,50 @@ describe("Star 50 estimate and comparisons", () => {
     expect(stale.estimatedNav).toBeNull();
   });
 
-  test("keeps prior NAV visible but does not estimate without matching valuation date", () => {
-    const s = buildStar50Snapshot(inputs({ nav: [{ ...nav, date: "2026-12-01" }] }), now);
+  test("uses the previous NAV with its own FX basis while today's NAV is unpublished", () => {
+    // 16:20 UTC on 12-03: the 12-03 NAV cannot exist yet (US close is 21:00 UTC).
+    const at1620 = at("2026-12-03T16:20:00Z");
+    const yesterdayAnchor = at("2026-12-02T16:00:00Z");
+    const s = buildStar50Snapshot(inputs({
+      fx: { price: 7.07, at: at1620 },
+      fxAnchors: [{ price: 7, at: yesterdayAnchor - 60_000, targetAt: yesterdayAnchor }],
+      index: { price: 1530, previousClose: 1500, at: at("2026-12-03T07:00:24Z") },
+      usdcUsdt: book(1.0019, 1.0021, at1620 - 2_000),
+      rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.5, 21.9, at1620 - 2_000)),
+      rtokenLast: { price: 19.62, at: at1620 - 1_000 },
+      perps: [venue("binance", "KSTRUSDT", "USDT", book(20.9, 21.1, at1620 - 2_000))],
+    }), at1620);
+    expect(s.expectedNavDate).toBe("2026-12-03");
+    expect(s.nav?.date).toBe("2026-12-02");
+    expect(s.navFallback).toBe(true);
+    // The FX basis follows the fallback NAV date instead of the nominal target.
+    expect(s.anchorTargetAt).toBe(yesterdayAnchor);
+    expect(s.issues).toEqual([]);
+    expect(s.estimatedNav).toBeCloseTo(20 * (7 / 7.07) * (1530 / 1500), 8);
+    expect(s.spot.premiumPct).not.toBeNull();
+  });
+
+  test("falls back across a weekend without dropping the estimate", () => {
+    // Saturday 18:00 UTC: newest NAV is Friday's, well inside the allowed lag.
+    const saturday = at("2026-12-05T18:00:00Z");
+    const fridayAnchor = at("2026-12-04T16:00:00Z");
+    const s = buildStar50Snapshot(inputs({
+      nav: [{ ...nav, date: "2026-12-04" }],
+      fx: { price: 7.07, at: saturday },
+      fxAnchors: [{ price: 7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+      index: { price: 1530, previousClose: 1500, at: at("2026-12-04T07:00:00Z") },
+    }), saturday);
+    expect(s.navFallback).toBe(true);
+    expect(s.expectedNavDate).toBe("2026-12-05");
+    expect(s.anchorTargetAt).toBe(fridayAnchor);
+    expect(s.estimatedNav).not.toBeNull();
+  });
+
+  test("does not estimate from a NAV that is too old to trust", () => {
+    const s = buildStar50Snapshot(inputs({ nav: [{ ...nav, date: "2026-11-20" }] }), now);
     expect(s.expectedNavDate).toBe("2026-12-02");
-    expect(s.nav?.date).toBe("2026-12-01");
+    expect(s.nav?.date).toBe("2026-11-20");
+    expect(s.navFallback).toBe(false);
     expect(s.issues).toContain("nav-date-mismatch");
     expect(s.estimatedNav).toBeNull();
     expect(s.spot.premiumPct).toBeNull();
@@ -166,6 +207,7 @@ describe("Star 50 estimate and comparisons", () => {
   test("rejects a 16:00 candle close, prior-day anchor, and stale FX", () => {
     const s = buildStar50Snapshot(inputs({
       fxAnchor: { price: 7, at: cutoff, targetAt: cutoff },
+      fxAnchors: [{ price: 7, at: cutoff, targetAt: cutoff }],
       fx: { price: 7.07, at: now - 181_000 },
     }), now);
     expect(s.issues).toContain("fx-anchor-missing");
@@ -173,6 +215,7 @@ describe("Star 50 estimate and comparisons", () => {
     expect(s.estimatedNav).toBeNull();
     const wrongDay = buildStar50Snapshot(inputs({
       fxAnchor: { price: 7, at: cutoff - 86_460_000, targetAt: cutoff - 86_400_000 },
+      fxAnchors: [{ price: 7, at: cutoff - 86_460_000, targetAt: cutoff - 86_400_000 }],
     }), now);
     expect(wrongDay.issues).toContain("fx-anchor-missing");
     expect(wrongDay.estimatedNav).toBeNull();

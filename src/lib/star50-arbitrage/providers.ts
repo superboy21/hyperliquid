@@ -2,6 +2,10 @@ import type { BookQuote, FxAnchor, MarketInputs, NavRow, Quote, TencentIndexQuot
 
 const TIMEOUT_MS = 8000;
 const NAV_TTL_MS = 120_000;
+/** How many prior valuation dates to keep FX anchors for, so a NAV fallback can still match its own 15:59 UTC close. */
+export const NAV_ANCHOR_LOOKBACK_DAYS = 6;
+/** Yahoo serves at most 8 days of 1m bars, so the anchor lookback must fit inside that window. */
+const YAHOO_1M_RANGE = "7d";
 const number = (value: unknown): number | null => {
   if (typeof value !== "number" && (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value.trim()))) return null;
   const n = Number(value);
@@ -71,8 +75,8 @@ type Chart = {
   indicators?: { quote?: { close?: (number | null)[] }[] };
 };
 
-export function parseYahoo(body: string, target: number): { quote: Quote | null; anchor: FxAnchor | null } {
-  const empty = { quote: null, anchor: null };
+export function parseYahoo(body: string, target: number): { quote: Quote | null; anchor: FxAnchor | null; anchors: FxAnchor[] } {
+  const empty = { quote: null, anchor: null, anchors: [] };
   try {
     const chart = JSON.parse(body)?.chart;
     if (chart?.error || !Array.isArray(chart?.result) || chart.result.length !== 1) return empty;
@@ -81,13 +85,19 @@ export function parseYahoo(body: string, target: number): { quote: Quote | null;
     if (!["USDCNH=X", "CNH=X"].includes(meta?.symbol ?? "") || meta?.currency !== "CNH") return empty;
     const price = positive(meta.regularMarketPrice), at = seconds(meta.regularMarketTime);
     const quote: Quote | null = price !== null && at !== null ? { price, at } : null;
-    let anchor: FxAnchor | null = null;
+    // Anchors for the nominal target and the older valuation dates a NAV
+    // fallback may need, all taken from the same 1m payload.
+    const anchors: FxAnchor[] = [];
     if (Array.isArray(result.timestamp)) {
-      const i = result.timestamp.findIndex(t => t * 1000 === target - 60_000);
-      const close = i >= 0 ? positive(result.indicators?.quote?.[0]?.close?.[i]) : null;
-      if (close !== null) anchor = { price: close, at: target - 60_000, targetAt: target };
+      const closes = result.indicators?.quote?.[0]?.close ?? [];
+      for (let back = 0; back <= NAV_ANCHOR_LOOKBACK_DAYS; back++) {
+        const targetAt = target - back * 86_400_000;
+        const i = result.timestamp.findIndex(t => t * 1000 === targetAt - 60_000);
+        const close = i >= 0 ? positive(closes[i]) : null;
+        if (close !== null) anchors.push({ price: close, at: targetAt - 60_000, targetAt });
+      }
     }
-    return { quote, anchor };
+    return { quote, anchor: anchors.find(item => item.targetAt === target) ?? null, anchors };
   } catch {
     return empty;
   }
@@ -166,7 +176,8 @@ async function getNav(): Promise<NavRow[] | null> {
 }
 
 async function yahoo(target: number) {
-  const url = "https://query2.finance.yahoo.com/v8/finance/chart/USDCNH%3DX?interval=1m&range=5d";
+  // Yahoo caps 1m history at 8 days, so the anchor lookback must stay inside it.
+  const url = `https://query2.finance.yahoo.com/v8/finance/chart/USDCNH%3DX?interval=1m&range=${YAHOO_1M_RANGE}`;
   return parseYahoo(await fetchBody(url), target);
 }
 
@@ -210,7 +221,7 @@ export async function loadMarketInputs(anchor: number): Promise<MarketInputs> {
     { venue: "gate", symbol: "KSTR_USDT", quoteCurrency: "USDT", book: gate },
     { venue: "hyperliquid", symbol: "xyz:KSTR", quoteCurrency: "USDC", book: hyperliquid },
   ];
-  return { nav, index, fx: fx?.quote ?? null, fxAnchor: fx?.anchor ?? null,
+  return { nav, index, fx: fx?.quote ?? null, fxAnchor: fx?.anchor ?? null, fxAnchors: fx?.anchors ?? [],
     usdcUsdt,
     rtoken: { venue: "bitget", symbol: "RKSTRUSDT", quoteCurrency: "USDT", book: rtoken }, rtokenLast, perps };
 }

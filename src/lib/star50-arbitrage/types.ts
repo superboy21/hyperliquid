@@ -72,6 +72,8 @@ export interface MarketInputs {
   index: TencentIndexQuote | null;
   fx: Quote | null;
   fxAnchor: FxAnchor | null;
+  /** FX 15:59 UTC closes for the anchor lookback, so a NAV fallback keeps its own day's basis. */
+  fxAnchors: FxAnchor[];
   /** Spot USDC/USDT book (USDT per USDC); USDC is treated as USD. */
   usdcUsdt: BookQuote | null;
   /** Bitget Reality token spot RKSTRUSDT (rKSTR/USDT). */
@@ -110,8 +112,12 @@ export interface Comparison {
 export interface Star50Snapshot {
   asOf: number;
   nav: NavRow | null;
+  /** Valuation date the estimate targets (16:00 UTC anchor date). */
   expectedNavDate: string;
+  /** Anchor whose preceding-minute FX close is used; follows `nav.date` when the estimate falls back. */
   anchorTargetAt: number;
+  /** True when the newest published NAV is older than `expectedNavDate` and is used as a fallback. */
+  navFallback: boolean;
   fx: Quote | null;
   fxAnchor: FxAnchor | null;
   usdcUsdt: BookQuote | null;

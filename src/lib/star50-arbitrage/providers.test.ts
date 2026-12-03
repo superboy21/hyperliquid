@@ -34,7 +34,11 @@ describe("market source parsers", () => {
     const result = { meta: { symbol: "USDCNH=X", currency: "CNH", regularMarketPrice: 6.7, regularMarketTime: target / 1000 },
       timestamp: [target / 1000 - 120, target / 1000 - 60], indicators: { quote: [{ close: [6.6, 6.65] }] } };
     const body = JSON.stringify({ chart: { result: [result], error: null } });
-    expect(parseYahoo(body, target)).toEqual({ quote: { price: 6.7, at: target }, anchor: { price: 6.65, at: target - 60000, targetAt: target } });
+    const parsed = parseYahoo(body, target);
+    expect(parsed.quote).toEqual({ price: 6.7, at: target });
+    expect(parsed.anchor).toEqual({ price: 6.65, at: target - 60000, targetAt: target });
+    expect(parsed.anchors).toEqual([{ price: 6.65, at: target - 60000, targetAt: target }]);
+    expect(parseYahoo(body, target + 2 * 86_400_000).anchors.length).toBeGreaterThan(0);
     expect(parseYahoo(body, target + 60000).anchor).toBeNull();
     result.meta.symbol = "KSTR";
     expect(parseYahoo(JSON.stringify({ chart: { result: [result] } }), target).quote).toBeNull();

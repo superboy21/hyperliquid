@@ -18,7 +18,7 @@ function comparison(venue: Comparison["venue"], symbol: string, quoteCurrency: C
 /** Deployment snapshot: Binance perp and USDC/USDT both missing (451 at the host). */
 function serverSnapshot(): Star50Snapshot {
   return {
-    asOf: now, nav: null, expectedNavDate: "2026-12-03", anchorTargetAt: 0,
+    asOf: now, nav: null, expectedNavDate: "2026-12-03", anchorTargetAt: 0, navFallback: false,
     fx: null, fxAnchor: null, usdcUsdt: null, usdPerUsdt: null, fxChangePct: null, fxFactor: null,
     index: null, appliedIndexPct: null, estimatedNav: 19.72, issues: [],
     spot: comparison("bitget", "RKSTRUSDT", "USDT", book(19.62, 19.64)),
