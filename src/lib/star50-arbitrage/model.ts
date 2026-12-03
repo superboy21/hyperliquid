@@ -2,8 +2,10 @@ import type {
   BookQuote,
   Comparison,
   EstimateIssue,
+  LastPriceComparison,
   MarketInputs,
   Quote,
+  QuoteCurrency,
   QuoteStatus,
   Star50Snapshot,
   VenueBook,
@@ -78,6 +80,25 @@ function goodBook(book: BookQuote | null, now: number): book is BookQuote {
     book.bid <= book.ask && Math.abs(book.price - (book.bid + book.ask) / 2) <= 1e-9 * book.price;
 }
 
+export function compareLastPrice(
+  last: Quote | null,
+  currency: QuoteCurrency,
+  usdPerUsdt: number | null,
+  nav: number | null,
+  now: number,
+): LastPriceComparison {
+  const quote = goodQuote(last, now) ? last : null;
+  const status: QuoteStatus = !quote ? "unavailable" : fresh(quote, now, BOOK_AGE) ? "current" : "stale";
+  const rate = currency === "USDC" ? 1 : usdPerUsdt;
+  const usdPrice = quote && rate !== null ? stablePrice(quote.price * rate) : null;
+  return {
+    quote,
+    usdPrice,
+    premiumPct: nav !== null && positive(nav) && usdPrice !== null && status === "current" ? percent(usdPrice, nav) : null,
+    status,
+  };
+}
+
 function comparison(source: VenueBook, usdPerUsdt: number | null, nav: number | null, now: number): Comparison {
   const quote = goodBook(source.book, now) ? source.book : null;
   const status: QuoteStatus = !quote ? "unavailable" : fresh(quote, now, BOOK_AGE) ? "current" : "stale";
@@ -147,9 +168,6 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
   // USDCUSDT is USDT per USDC; with USDC = USD, one USDT is worth 1 / mid USD.
   const usdPerUsdt = usdcUsdt && fresh(usdcUsdt, now, BOOK_AGE) ? stablePrice(1 / usdcUsdt.price) : null;
   const spotSource: VenueBook = inputs.rtoken ?? { venue: "bitget", symbol: "RKSTRUSDT", quoteCurrency: "USDT", book: null };
-  const lastQuote = goodQuote(inputs.rtokenLast, now) ? inputs.rtokenLast : null;
-  const lastStatus: QuoteStatus = !lastQuote ? "unavailable" : fresh(lastQuote, now, BOOK_AGE) ? "current" : "stale";
-  const lastUsd = lastQuote && usdPerUsdt !== null ? stablePrice(lastQuote.price * usdPerUsdt) : null;
 
   return {
     asOf: now,
@@ -167,12 +185,7 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
     estimatedNav,
     issues,
     spot: comparison(spotSource, usdPerUsdt, estimatedNav, now),
-    spotLast: {
-      quote: lastQuote,
-      usdPrice: lastUsd,
-      premiumPct: estimatedNav !== null && lastUsd !== null && lastStatus === "current" ? percent(lastUsd, estimatedNav) : null,
-      status: lastStatus,
-    },
+    spotLast: compareLastPrice(inputs.rtokenLast, spotSource.quoteCurrency, usdPerUsdt, estimatedNav, now),
     perps: inputs.perps.map(source => comparison(source, usdPerUsdt, estimatedNav, now)),
   };
 }

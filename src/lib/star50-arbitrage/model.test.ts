@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildStar50Snapshot, getAnchorTarget } from "./model";
+import { buildStar50Snapshot, compareLastPrice, getAnchorTarget } from "./model";
 import type { BookQuote, MarketInputs, VenueBook } from "./types";
 
 const at = (iso: string) => Date.parse(iso);
@@ -97,6 +97,15 @@ describe("Star 50 estimate and comparisons", () => {
       expect(s.spot.premiumPct).toBeNull();
       expect(s.perps[1].premiumPct).not.toBeNull();
     }
+  });
+
+  test("perpetual last price uses the same USD conversion and rejects stale observations", () => {
+    const last = { price: 21, at: now - 4000 };
+    expect(compareLastPrice(last, "USDT", 0.98, 20, now).premiumPct).toBeCloseTo(2.9);
+    expect(compareLastPrice(last, "USDC", null, 20, now).premiumPct).toBeCloseTo(5);
+    expect(compareLastPrice(last, "USDT", null, 20, now).premiumPct).toBeNull();
+    expect(compareLastPrice({ ...last, at: now - 91_000 }, "USDC", null, 20, now).status).toBe("stale");
+    expect(compareLastPrice(last, "USDC", null, 0, now).premiumPct).toBeNull();
   });
 
   test("rejects crossed, inconsistent and stale books without affecting other venues", () => {

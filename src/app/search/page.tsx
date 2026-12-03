@@ -19,6 +19,7 @@ export default function SearchPage() {
               </div>
             </div>
             <nav className="flex flex-wrap items-center gap-2" aria-label="市场工具导航">
+              <Link href="/" className="rounded-lg border border-gray-700 px-3 py-2 text-sm font-medium text-gray-300 transition-colors hover:border-gray-600 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">← 返回工具首页</Link>
               <Link href="/funding" className="rounded-lg border border-blue-600/70 bg-blue-600/15 px-3 py-2 text-sm font-medium text-blue-200 transition-colors hover:bg-blue-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">资金费率监控</Link>
             </nav>
           </div>

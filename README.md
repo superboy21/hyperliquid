@@ -153,7 +153,7 @@ bun start
 
 ### 科创50套利观察
 
-从首页进入 `/star50-arbitrage`，以同一估算净值观察 Bitget rKSTR/USDT 现货，以及 Binance、Bitget、OKX、Gate 和 Hyperliquid 的 KSTR 永续折溢价：
+从首页进入 `/star50-arbitrage`，以同一估算净值观察 Bitget rKSTR/USDT 现货，以及 Binance、Bitget、OKX、Gate.io 和 Hyperliquid 的 KSTR 永续折溢价：
 
 ```text
 估算净值（USD/份）= 昨日 KSTR 净值 × (F₀ ÷ F₁) × (1 + 科创50涨跌幅)
@@ -161,9 +161,11 @@ bun start
 ```
 
 - **数据源**：KSTR 日终净值来自 MoneyDJ「近30日淨值」表；科创50指数来自腾讯；USD/CNH 来自 Yahoo Finance。F₀ 取上一个 16:00 UTC 前一分钟的收盘价作为近似，F₁ 为最新汇率。净值日期或指数日期与基准不能衔接时不显示估算值；当对应 A 股收盘已包含在净值中，不重复应用该日涨跌幅。
-- **市场对比**：Bitget `RKSTRUSDT` 现货默认用 ticker 最新价，可切换盘口中间价；永续使用 Binance `KSTRUSDT`、Bitget `KSTRUSDT`、OKX `KSTR-USDT-SWAP`、Gate `KSTR_USDT` 和 Hyperliquid `xyz:KSTR` 的买一卖一中间价。各卡展示 Bid、Ask、价差、来源时间与状态。
+- **市场对比**：现货 Bitget `RKSTRUSDT` 与永续 Binance `KSTRUSDT`、Bitget `KSTRUSDT`、OKX `KSTR-USDT-SWAP`、Gate.io `KSTR_USDT`、Hyperliquid `xyz:KSTR` 显示在一张类似 `/search` 的横向滚动、可排序表中，交易对标签与交易所颜色沿用搜索页风格。最新价和买一卖一中间价各自显示净值折溢价；最新价、中间价和持仓价值后不显示 USDT/USDC，原报价币可悬停查看，成交额和持仓价值按美元换算排序，默认按 24h 成交额降序。交易所官方溢价指数（自适应）与净值折溢价分开显示；各指标按市场可用性独立显示，缺失或现货不适用的指标留空，不编造数据。
+- **资金费率**：预测费率和最新结算费率上方大字为年化值，下方小字为该期费率；2/7/30 天平均费率直接显示年化数值，不带后缀。
+- **买卖价差**：Top 用买一卖一，Impact 按 $200/$1k/$3k/$5k/$10k 预设或自定义金额分别计算买卖执行均价；每侧预算使用该市场的报价币，自定义范围为 1 至 1,000,000，深度不足或未取得盘口时不计算。
 - **美元换算**：USDT 价格除以 Binance 现货 USDC/USDT 买卖中间价；USDC 按 1 USD 处理。换算报价缺失或过期时，不发布 USDT 市场的折溢价。
-- **刷新与限制**：页面约每 30 秒刷新，也可手动刷新。无效、交叉或过期盘口不发布折溢价；Bitget 最新价显示的是 ticker 快照时间，并非该笔成交时间，休市期间最新价可能较旧。中间价不保证可成交，计算未包含手续费、滑点或资金费率，仅供观察，不提供自动交易。
+- **刷新与限制**：页面约每 60 秒自动刷新，也可手动刷新。无效、交叉或过期盘口不发布中间价折溢价；Bitget 现货最新价显示的是 ticker 快照时间，并非该笔成交时间，休市期间最新价可能较旧；Hyperliquid 最新成交价也可能滞后，而实时中间价仍在更新。净值折溢价没有扣除手续费、滑点或资金费率，仅供观察，不提供自动交易。
 
 ### 资金费率监控
 
@@ -381,7 +383,7 @@ Invoke-WebRequest "http://localhost:3000/api/spot/binance?action=list"
 ## 更新日志
 
 ### v2026.12.03
-- 首页新增「科创50套利观察」入口：按美元汇率反向调整后的 KSTR 估算净值，对比 rKSTR 现货和五家交易所永续；现货可在最新价与中间价之间切换，默认最新价
+- 首页新增「科创50套利观察」入口：按美元汇率反向调整后的 KSTR 估算净值，在类似搜索页的横向可排序表中对比 rKSTR 现货与五家交易所永续的最新价、中间价及各自折溢价；支持 Top / Impact 与手动刷新，约每 60 秒自动刷新
 - `/search` 新增 OKX 加密币本位永续（CM）与 USD 本位 X 合约（UM X），同币种各合约独立展示并支持精确合约 ID 搜索
 - 仅纳入在线加密 CM 永续与 `ruleType=xperp` 的 UM X；排除普通到期交割合约、盘前 X 与非加密币标的，`/funding` 保持 USDT 永续范围
 - CM/UM X 实时盘口、Impact 与组合资金收益按各自合约类型和 USD 面值处理

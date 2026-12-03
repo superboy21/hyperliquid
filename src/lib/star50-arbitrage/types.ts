@@ -31,6 +31,34 @@ export interface FxAnchor extends Quote {
 export type VenueId = "binance" | "bitget" | "okx" | "gate" | "hyperliquid";
 export type QuoteCurrency = "USDT" | "USDC";
 
+/** Venue stats in native quote currency; percentages are in percentage points. */
+export interface Star50MarketMetrics {
+  last: Quote | null;
+  indexPrice: number | null;
+  change24hPct: number | null;
+  premiumIndexPct: number | null;
+  turnover24h: number | null;
+  openInterestValue: number | null;
+  fundingIntervalHours: number | null;
+  /** Raw rates per settlement as fractions (0.0001 = 0.01%). */
+  predictedRate: number | null;
+  latestSettlementRate: number | null;
+  /** Historical averages as annualized fractions, following /search. */
+  average2d: number | null;
+  average7d: number | null;
+  average30d: number | null;
+}
+
+/** Keys are `${venue}:${symbol}` (the spot symbol is distinct from the Bitget perp). */
+export type Star50Metrics = Record<string, Star50MarketMetrics | undefined>;
+
+export type Star50ImpactResult = {
+  spreadPct: number;
+  bidPrice: number;
+  askPrice: number;
+} | "insufficient" | null;
+export type Star50Impact = Record<string, Star50ImpactResult | undefined>;
+
 export interface VenueBook {
   venue: VenueId;
   /** Exact venue instrument identifier, e.g. KSTRUSDT, KSTR-USDT-SWAP, KSTR_USDT, xyz:KSTR. */
@@ -107,4 +135,6 @@ export interface Star50Snapshot {
   spotLast: LastPriceComparison;
   /** Perpetuals in display order: Binance, Bitget, OKX, Gate, Hyperliquid. */
   perps: Comparison[];
+  /** Independent of NAV validity. Missing/unsupported statistics remain null. */
+  metrics?: Star50Metrics;
 }
