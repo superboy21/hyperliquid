@@ -10,7 +10,7 @@ export default function Star50ArbitragePage() {
   return (
     <main className="min-h-[100dvh] bg-neutral-900 text-gray-100">
       <header className="border-b border-gray-700 bg-gray-800/70">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex w-full items-center justify-between px-3 py-4 sm:px-4 lg:px-5 xl:px-6">
           <Link href="/" className="flex items-center gap-2.5 rounded-md text-sm font-bold tracking-wide text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">
             <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-600 text-lg">ϟ</span>
             HyperTools

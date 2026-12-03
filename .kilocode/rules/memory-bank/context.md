@@ -26,6 +26,9 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 页面改为全宽，表格一屏显示（2026-12-04）**：页面容器由 `max-w-7xl`（1280px）改为与 `/search` 相同的 `w-full px-3 sm:px-4 lg:px-5 xl:px-6`，页头同步；表格单元格内边距 `px-2.5 → px-1.5`、行高与字号收紧，「当前结算周期」改为「结算周期」，平均费率表头改为「平均 2/7/30 天」。表格宽度约 1485px → 1090px，常见桌面宽度下 16 列无需横向滚动。
+  - **验证**：`bun test` 1483 通过、typecheck、lint、生产构建、`diff --check` 通过；浏览器实测表头与首行渲染正常、无 console error。
+
 - [x] **科创 50 净值回退，消除每日与周末的空窗（2026-12-04）**：`expectedNavDate` 在北京时间 0:00 后移一天，而美股 ETF 的当日净值要等美股收盘（21:00 UTC 后）才公布，导致每天 16:00–22:00 UTC 及整个周末都报 `nav-date-mismatch`。现新增 `selectNav`：目标净值日无数据且落后不超过 4 个自然日时，改用最新已公布净值估算，并把 `anchorTargetAt` 对齐到该净值当天的 16:00 UTC；`providers.parseYahoo` 改为返回最近 6 个估值日的 15:59 UTC 锚点列表（Yahoo 1m 上限 8 天，范围调为 `7d`）。指数「已包含于净值」的判断改用实际净值日期。页面新增「基于 X 净值」标注与目标净值日。
   - **验证**：`bun test` 1483 通过、typecheck、lint、生产构建通过；本地 API 与浏览器实测 `fallback=true`、`issues=[]`、估算净值 19.7141、汇率基准 2026-12-02 16:00 UTC。
 

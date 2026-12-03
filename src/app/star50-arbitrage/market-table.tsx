@@ -100,8 +100,9 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
   });
   const toggle = (field: Field) => setSort((s) => s.field === field ? { field, desc: !s.desc } : { field, desc: field !== "venue" });
   const header = (label: string, field: Field) => <button type="button" onClick={() => toggle(field)} className="whitespace-nowrap rounded hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">{label} <span className={sort.field === field ? "text-gray-300" : "text-gray-600"}>{sort.field === field ? sort.desc ? "↓" : "↑" : "↕"}</span></button>;
-  const th = "px-2.5 py-2 text-right align-top text-[11px] font-medium text-gray-400";
-  const td = "whitespace-nowrap px-2.5 py-2 text-right align-middle font-mono text-xs text-gray-300";
+  // Compact like /search so all 15 columns fit a normal desktop width.
+  const th = "px-1.5 py-2 text-right align-top text-[11px] font-medium text-gray-400";
+  const td = "whitespace-nowrap px-1.5 py-1.5 text-right align-middle font-mono text-[11px] text-gray-300";
   const rate = (n: number | null | undefined, interval: number | null | undefined) => {
     if (!valid(n)) return "—";
     const yearly = annualize(n, interval);
@@ -123,8 +124,8 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
             <select aria-label="Impact 名义金额" value={editing ? "custom" : String(budget)} onChange={(e) => { if (e.target.value === "custom") { setCustom(String(budget)); setCustomError(false); setEditing(true); } else commitBudget(Number(e.target.value)); }} className="rounded border border-gray-600 bg-gray-900 px-1 py-0.5 text-[9px] text-gray-300 outline-none focus:border-indigo-400">{presets.map((n) => <option key={n} value={n}>${n}</option>)}{!editing && !presets.includes(budget) && <option value={budget}>${budget}</option>}<option value="custom">自定义</option></select>
             {editing && <><input type="number" min="1" max="1000000" step="any" value={custom} onChange={(e) => { setCustom(e.target.value); setCustomError(false); }} onKeyDown={(e) => { if (e.key === "Enter") commitBudget(Number(custom)); if (e.key === "Escape") { setEditing(false); setCustomError(false); } }} aria-label="自定义 Impact 名义金额" aria-invalid={customError} aria-describedby={customError ? "impact-error" : undefined} className="w-20 rounded border border-gray-600 bg-gray-900 px-1 py-0.5 text-[9px] text-gray-200 outline-none focus:border-indigo-400" /><button type="button" aria-label="应用自定义 Impact 金额" onClick={() => commitBudget(Number(custom))} className="rounded text-emerald-400 hover:text-emerald-200 focus-visible:ring-1 focus-visible:ring-emerald-300">✓</button><button type="button" aria-label="取消自定义 Impact 金额" onClick={() => { setEditing(false); setCustomError(false); }} className="rounded text-gray-400 hover:text-white focus-visible:ring-1 focus-visible:ring-indigo-300">×</button></>}
           </div>}{customError && <span id="impact-error" role="alert" className="mt-1 block text-[10px] text-red-400">请输入 1 至 1,000,000</span>}</th>
-          <th scope="col" className={`${th} whitespace-nowrap`}>当前结算周期</th>
-          {([["最新结算费率", "latestSettlementRate"], ["平均费率（2天）", "average2d"], ["平均费率（7天）", "average7d"], ["平均费率（30天）", "average30d"]] as const).map(([label, field]) => <th key={field} scope="col" aria-sort={sort.field === field ? sort.desc ? "descending" : "ascending" : "none"} className={th}>{header(label, field)}</th>)}
+          <th scope="col" className={`${th} whitespace-nowrap`}>结算周期</th>
+          {([["最新结算费率", "latestSettlementRate"], ["平均 2 天", "average2d"], ["平均 7 天", "average7d"], ["平均 30 天", "average30d"]] as const).map(([label, field]) => <th key={field} scope="col" aria-sort={sort.field === field ? sort.desc ? "descending" : "ascending" : "none"} className={th}>{header(label, field)}</th>)}
         </tr></thead>
         <tbody className="divide-y divide-gray-700">{!sorted.length && <tr><td colSpan={16} className="px-4 py-10 text-center text-sm text-gray-500">{old ? "暂无市场数据" : "正在加载市场数据…"}</td></tr>}{sorted.map(({ row }) => {
           const { comparison: c, metrics: m, spot } = row;

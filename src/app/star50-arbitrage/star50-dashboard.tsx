@@ -113,8 +113,8 @@ export default function Dashboard() {
   const shown = snapshot;
   const appliedDiffers = shown?.index && shown.appliedIndexPct != null && Math.abs(shown.index.dailyChangePct - shown.appliedIndexPct) > 0.00001;
   return (
-    <div className="overflow-hidden">
-      <div className="mx-auto max-w-7xl px-4 pb-16 pt-9 sm:px-6 sm:pt-12 lg:px-8">
+    <div className="overflow-x-clip">
+      <div className="w-full px-3 pb-16 pt-9 sm:px-4 sm:pt-10 lg:px-5 xl:px-6">
         <div className="flex flex-wrap items-end justify-between gap-5">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-violet-300">Market monitor <span className="mx-2 text-gray-500">/</span> STAR 50</p>
