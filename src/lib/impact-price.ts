@@ -11,6 +11,7 @@ import { fetchBybitImpactSpread, fetchBybitImpactSpreadDetail, fetchBybitOrderBo
 import { bookTopBbo, clampRpiDepth, type BookMode } from "./rpi-book";
 import { requireBitgetRawSymbol, type SearchExchangeRate } from "./search";
 import { getGateOrderBook, getGateQuantoMultiplier } from "./gateio";
+import { baseQuantity, getOkxImpactQuantityUnit, okxInstrumentCategory, type QuantityUnit } from "./order-book/metadata";
 import {
   computeOrderBookImpactDetail,
   computeOrderBookImpactSpread,
@@ -60,45 +61,18 @@ export function computePremiumIndex(
 export type ImpactSpreadResult = number | "insufficient" | "no_ctVal" | "no_multiplier" | null;
 export type ImpactSpreadDetailResult = OrderBookImpactDetail | "insufficient" | "no_ctVal" | "no_multiplier" | null;
 
-// ==================== OKX ctVal Cache ====================
+// ==================== OKX contract metadata ====================
 
-const okxCtValCache = new Map<string, number>();
-let okxCtValFetchPromise: Promise<void> | null = null;
-
-async function getOkxCtVal(instId: string, signal?: AbortSignal): Promise<number | null> {
-  // Check cache first
-  if (okxCtValCache.has(instId)) {
-    return okxCtValCache.get(instId)!;
+async function getOkxUnit(instId: string, signal?: AbortSignal): Promise<QuantityUnit | null> {
+  const parts = instId.split("-");
+  if (!okxInstrumentCategory(instId)) return null;
+  const quote = parts[1].split("_")[0];
+  try {
+    return await getOkxImpactQuantityUnit({ id: instId, exchange: "OKX", kind: "perp", rawSymbol: instId, baseAsset: parts[0], quoteAsset: quote }, signal);
+  } catch {
+    if (signal?.aborted) throw signal.reason;
+    return null;
   }
-
-  // Dedup concurrent fetches — only one flight at a time
-  if (!okxCtValFetchPromise) {
-    okxCtValFetchPromise = (async () => {
-      try {
-        const response = await okxFetch(
-          "/api/okx?endpoint=public/instruments&instType=SWAP",
-          { signal, cache: "no-store" },
-        );
-        if (!response.ok) return;
-        const payload = (await response.json()) as {
-          data?: Array<{ instId: string; ctVal: string }>;
-        };
-        for (const inst of payload.data ?? []) {
-          const ctVal = Number.parseFloat(inst.ctVal ?? "");
-          if (Number.isFinite(ctVal) && ctVal > 0) {
-            okxCtValCache.set(inst.instId, ctVal);
-          }
-        }
-      } catch {
-        // ignore — cache stays empty, individual lookups will return null
-      } finally {
-        okxCtValFetchPromise = null;
-      }
-    })();
-  }
-
-  await okxCtValFetchPromise;
-  return okxCtValCache.get(instId) ?? null;
 }
 
 // ==================== Per-Exchange Fetchers ====================
@@ -234,7 +208,7 @@ async function fetchBinanceRpiBook(
 
 async function fetchOkxBook(
   instId: string,
-  ctVal: number,
+  unit: QuantityUnit,
   depthLimit: number,
   signal?: AbortSignal,
   bookMode: BookMode = "normal",
@@ -260,15 +234,15 @@ async function fetchOkxBook(
     const book = payload.data?.[0];
     if (!book) return null;
 
-    // OKX order book sz is in contracts — multiply by ctVal to get base asset qty
+    // OKX sz is in contracts; inverse contracts require each level's price.
     const bids: NormalizedBookLevel[] = (book.bids ?? []).map(([px, sz]) => ({
       price: Number.parseFloat(px),
-      quantity: Number.parseFloat(sz) * ctVal,
+      quantity: baseQuantity(Number.parseFloat(sz), Number.parseFloat(px), unit),
     })).filter((l) => l.price > 0 && l.quantity > 0);
 
     const asks: NormalizedBookLevel[] = (book.asks ?? []).map(([px, sz]) => ({
       price: Number.parseFloat(px),
-      quantity: Number.parseFloat(sz) * ctVal,
+      quantity: baseQuantity(Number.parseFloat(sz), Number.parseFloat(px), unit),
     })).filter((l) => l.price > 0 && l.quantity > 0);
 
     return { bids, asks };
@@ -344,12 +318,12 @@ async function fetchImpactOrderBook(
       // rpiDepth limit 固定 1000，无需按 depthMode 缩放。
       return bookMode === "rpi" ? fetchBinanceRpiBook(rawSymbol, signal) : fetchBinanceBook(rawSymbol, resolvePerpImpactDepth("Binance", depthMode), signal);
     case "OKX": {
-      const ctVal = await getOkxCtVal(rawSymbol, signal);
-      if (ctVal === null) return "no_ctVal";
+      const unit = await getOkxUnit(rawSymbol, signal);
+      if (unit === null) return "no_ctVal";
       const depth = bookMode === "rpi"
         ? clampRpiDepth("OKX", "perp", resolvePerpImpactDepth("OKX", depthMode))
         : resolvePerpImpactDepth("OKX", depthMode);
-      return fetchOkxBook(rawSymbol, ctVal, depth, signal, bookMode);
+      return fetchOkxBook(rawSymbol, unit, depth, signal, bookMode);
     }
     case "Lighter": return fetchLighterBook(rawSymbol, resolvePerpImpactDepth("Lighter", depthMode), signal);
     default: return null;

@@ -333,6 +333,78 @@ describe.serial("OKX funding snapshot cache", () => {
   });
 });
 
+describe.serial("OKX extended crypto catalog", () => {
+  const usdt = { instId: "BTC-USDT-SWAP", instType: "SWAP", state: "live", instCategory: "1" };
+  const cm = (base: string) => ({ instId: `${base}-USD-SWAP`, uly: `${base}-USD`, instType: "SWAP", state: "live", instCategory: "1", ctType: "inverse", settleCcy: base, ctVal: "10", ctValCcy: "USD" });
+  const x = (base: string) => ({ instId: `${base}-USD_UM_XPERP-310404`, instFamily: `${base}-USD_UM_XPERP`, uly: `${base}-USD`, instType: "FUTURES", state: "live", instCategory: "1", ctType: "linear", ruleType: "xperp", settleCcy: "USD", ctVal: "0.1", ctValCcy: base });
+
+  test("includes independently verified live crypto CM and X, preserves exact IDs and normalizes volumes", async () => {
+    const instruments = [usdt, cm("BTC"), cm("ETH"), x("BTC"), x("SOL"), { ...cm("NOVAL"), uly: "", ctVal: "" },
+      { ...x("BAD"), ruleType: "normal" }, { ...x("PRE"), state: "pre_market" },
+      { ...x("AAPL"), instCategory: "3" }, { ...x("XAU"), instCategory: "4" },
+      { ...x("MISSING"), instCategory: "" }, { ...cm("WRONG"), settleCcy: "USD" },
+      { ...x("BADDATE"), instId: "BADDATE-USD_UM_XPERP-3104041" },
+      { ...x("DATED"), instId: "DATED-USD_UM-261225", ruleType: "normal" }];
+    const ids = instruments.map((v) => v.instId);
+    globalThis.fetch = mock(async (url) => {
+      const u = new URL(String(url));
+      const future = u.searchParams.get("instType") === "FUTURES";
+      if (u.pathname.endsWith("/public/funding-rate")) return response(200, undefined, { data: instruments.map((v) => ({ instId: v.instId, instType: v.instType, fundingRate: "0.001", ...(v.instId.startsWith("BTC-USD") ? {} : { markPx: "100", indexPx: "97" }) })) });
+      if (u.pathname.endsWith("/public/instruments")) return response(200, undefined, { data: instruments.filter((v) => (v.instType === "FUTURES") === future) });
+      if (u.pathname.endsWith("/market/tickers")) return response(200, undefined, { data: instruments.filter((v) => (v.instType === "FUTURES") === future).map((v) => ({ instId: v.instId, last: "100", vol24h: "20", volCcy24h: ["ETH-USD-SWAP", "NOVAL-USD-SWAP"].includes(v.instId) ? "" : "3" })) });
+      if (u.pathname.endsWith("/public/open-interest")) return response(200, undefined, { data: ids.map((instId) => ({ instId, oi: "20" })) });
+      if (u.pathname.endsWith("/market/index-tickers")) return response(200, undefined, { data: u.searchParams.get("quoteCcy") === "USD" ? [{ instId: "BTC-USD", idxPx: "98" }, { instId: "SOL-USD", idxPx: "95" }, { instId: "NOVAL-USD", idxPx: "96" }] : [{ instId: "BTC-USDT", idxPx: "999" }] });
+      throw Error(`Unexpected ${u}`);
+    }) as typeof fetch;
+    const rows = await fetchOkxCanonicalRates(undefined, { includeExtended: true });
+    expect(rows.map((v) => v.rawSymbol)).toEqual(["BTC-USDT-SWAP", "BTC-USD-SWAP", "ETH-USD-SWAP", "BTC-USD_UM_XPERP-310404", "SOL-USD_UM_XPERP-310404", "NOVAL-USD-SWAP"]);
+    expect(rows[0]).toMatchObject({ symbol: "BTC", indexPrice: 999, quoteVolume: 300, openInterest: 20 });
+    expect(rows[1]).toMatchObject({ symbol: "BTC", marketKey: "BTC-USD-SWAP", indexPrice: 98, quoteVolume: 200, openInterest: 2, notionalValue: 200 });
+    expect(rows[2]).toMatchObject({ symbol: "ETH", quoteVolume: 200, notionalValue: 200 });
+    expect(rows[3]).toMatchObject({ symbol: "BTC", marketKey: "BTC-USD_UM_XPERP-310404", indexPrice: 98, quoteVolume: 300, openInterest: 2, notionalValue: 200 });
+    expect(rows[4]).toMatchObject({ symbol: "SOL", indexPrice: 95 });
+    expect(rows[5]).toMatchObject({ indexPrice: 96, quoteVolume: 0, openInterest: 0, notionalValue: 0 });
+    expect((await fetchOkxCanonicalRates()).map((v) => v.rawSymbol)).toEqual(["BTC-USDT-SWAP"]);
+  });
+
+  test("isolates FUTURES failures while retaining CM and USDT", async () => {
+    const instruments = [usdt, cm("BTC")];
+    globalThis.fetch = mock(async (url) => {
+      const u = new URL(String(url));
+      if (u.searchParams.get("instType") === "FUTURES") return response(400);
+      if (u.pathname.endsWith("/public/funding-rate")) return response(200, undefined, { data: instruments.map((v) => ({ instId: v.instId, instType: "SWAP", fundingRate: "0.01" })) });
+      if (u.pathname.endsWith("/public/instruments")) return response(200, undefined, { data: instruments });
+      if (u.pathname.endsWith("/market/tickers")) return response(200, undefined, { data: [{ instId: "BTC-USDT-SWAP" }] });
+      return response(200, undefined, { data: [] });
+    }) as typeof fetch;
+    expect((await fetchOkxCanonicalRates(undefined, { includeExtended: true })).map((v) => v.rawSymbol)).toEqual(["BTC-USDT-SWAP", "BTC-USD-SWAP"]);
+  });
+
+  test("falls back to snapshot USD index and rejects negative turnover inputs", async () => {
+    const instruments = [usdt, { ...cm("ETH"), uly: "" }];
+    globalThis.fetch = mock(async (url) => {
+      const u = new URL(String(url));
+      if (u.searchParams.get("quoteCcy") === "USD") return response(400);
+      if (u.pathname.endsWith("/public/funding-rate")) return response(200, undefined, { data: instruments.map((v) => ({ instId: v.instId, instType: "SWAP", fundingRate: "0.01", indexPx: "97", markPx: "100" })) });
+      if (u.pathname.endsWith("/public/instruments")) return response(200, undefined, { data: u.searchParams.get("instType") === "SWAP" ? instruments : [] });
+      if (u.pathname.endsWith("/market/tickers")) return response(200, undefined, { data: u.searchParams.get("instType") === "SWAP" ? [{ instId: usdt.instId }, { instId: "ETH-USD-SWAP", last: "100", vol24h: "-1", volCcy24h: "-2" }] : [] });
+      return response(200, undefined, { data: [] });
+    }) as typeof fetch;
+    const rows = await fetchOkxCanonicalRates(undefined, { includeExtended: true });
+    expect(rows[1]).toMatchObject({ indexPrice: 97, quoteVolume: 0 });
+  });
+
+  test("history uses the exact X contract ID", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = mock(async (url) => {
+      urls.push(String(url));
+      return response(200, undefined, { data: [] });
+    }) as typeof fetch;
+    await fetchOkxFundingHistory("SOL-USD_UM_XPERP-310404");
+    expect(new URL(urls[0]).searchParams.get("instId")).toBe("SOL-USD_UM_XPERP-310404");
+  });
+});
+
 describe.serial("OKX funding history pagination", () => {
   test("covers an hourly window even when the current interval is 8h", async () => {
     const now = Date.now();

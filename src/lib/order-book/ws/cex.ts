@@ -1,6 +1,6 @@
 import { BookError } from "../types";
 import type { BookErrorCode, BookFrame, BookSocket, BookTarget, BookWsOptions } from "../types";
-import { getBookQuantityMultiplier } from "../metadata";
+import { baseQuantity, getBookQuantityMultiplier, getBookQuantityUnit, type QuantityUnit } from "../metadata";
 import { fetchOrderBookRest } from "../rest";
 
 type Side = "bids" | "asks";
@@ -48,7 +48,6 @@ export interface CexBookWsDependencies {
 
 export function openCexBookWs(target: BookTarget, options: BookWsOptions, dependencies: CexBookWsDependencies = {}): () => void {
   const fetchRest = dependencies.fetchRest ?? fetchOrderBookRest;
-  const getMultiplier = dependencies.getMultiplier ?? getBookQuantityMultiplier;
   let stopped = false;
   let reported = false;
   let socket: BookSocket | undefined;
@@ -60,7 +59,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
   const books: Record<Side, Map<number, number>> = { bids: new Map(), asks: new Map() };
   let initialized = false;
   let sequence: string | null = null;
-  let multiplier = 1;
+  let unit: QuantityUnit = { factor: 1, inverse: false };
   let route = "";
   let venue: Venue | undefined;
   const bufferedRpi: MessageRecord[] = [];
@@ -106,7 +105,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
         if (price === null || price <= 0 || quantity === null || quantity < 0 || rpiQuantity === null || rpiQuantity < 0) {
           report(fail("invalid-payload", "盘口价格或数量无效")); return;
         }
-        const total = (quantity + rpiQuantity) * multiplier;
+        const total = baseQuantity(quantity + rpiQuantity, price, unit);
         if (!Number.isFinite(total)) { report(fail("invalid-payload", "盘口数量超出有效范围")); return; }
         if (total === 0) books[side].delete(price); else books[side].set(price, total);
       }
@@ -187,7 +186,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
       route = cfg.route;
       venue = cfg.venue;
       if (target.exchange === "OKX" && target.kind === "perp") {
-        try { multiplier = await getMultiplier(target, controller.signal); }
+        try { unit = dependencies.getMultiplier ? { factor: await dependencies.getMultiplier(target, controller.signal), inverse: false } : await getBookQuantityUnit(target, controller.signal); }
         catch (error) {
           if (error instanceof BookError) throw error;
           throw fail("metadata-unavailable", error instanceof Error ? error.message : "OKX 数量单位 metadata 不可用");

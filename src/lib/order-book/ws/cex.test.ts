@@ -163,6 +163,18 @@ describe("CEX WS adapters", () => {
     c.close();
   });
 
+  test("OKX CM and X subscribe to books-rpi with exact instrument ID", async () => {
+    for (const rawSymbol of ["BTC-USD-SWAP", "BTC-USD_UM_XPERP-310404"]) {
+      const c = connect({ ...target("OKX", "perp"), rawSymbol, quoteAsset: "USD" }, "rpi");
+      for (let attempt = 0; attempt < 5 && !c.socket.handlers.has("open"); attempt++) await Promise.resolve();
+      c.socket.open();
+      expect(JSON.parse(c.socket.sent[0])).toEqual({ op: "subscribe", args: [{ channel: "books-rpi", instId: rawSymbol }] });
+      c.socket.message({ arg: { channel: "books-rpi", instId: rawSymbol }, action: "snapshot", data: [{ seqId: 1, bids: [["100", "2"]], asks: [["101", "3"]] }] });
+      expect(c.frames[0]?.source.bookMode).toBe("rpi");
+      c.close();
+    }
+  });
+
   test("OKX perp metadata converts contract quantity to base quantity", async () => {
     const c = connect(target("OKX", "perp"));
     for (let attempt = 0; attempt < 5 && !c.socket.handlers.has("open"); attempt++) await Promise.resolve();

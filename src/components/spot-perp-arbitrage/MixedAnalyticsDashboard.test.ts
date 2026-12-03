@@ -320,6 +320,15 @@ describe("MixedAnalyticsDashboard historical risk cards", () => {
 });
 
 describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
+  test("inverse USD-face funding uses its rate without proxy badges or double scaling", () => {
+    const markup = renderPairTrade({ inverseFundingLegs: [true, false] });
+    expect(legAmounts(markup, 1)[1]).toBe("-$5.00");
+    expect(cardMarkup(markup, "leg-1-returns")).toContain("币本位固定美元面值");
+    expect(cardMarkup(markup, "leg-1-returns")).not.toContain("data-estimate");
+    expect(cardMarkup(markup, "merged-pnl")).not.toContain("data-estimate");
+    expect(markup).toContain("币本位固定美元面值合约按");
+  });
+
   test("renders exactly six scenario cards in a fixed three-column grid", () => {
     const markup = renderPairTrade();
     expect(count(markup, "data-scenario-card=")).toBe(6);

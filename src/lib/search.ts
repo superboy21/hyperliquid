@@ -58,6 +58,8 @@ export interface SearchExchangeRate {
   exchange: "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit";
   exchangeColor: string;
   symbol: string;
+  /** Contract label for display/search; `symbol` remains the underlying. */
+  displaySymbol?: string;
   rawSymbol?: string;
   marketId?: number;
   fundingRate: number;
@@ -479,12 +481,17 @@ const symbols = binanceRates.map((rate) => rate.symbol);
 
 // ==================== OKX Rates ====================
 
-async function fetchOkxRates(signal?: AbortSignal): Promise<SearchExchangeRate[]> {
-  const rows = await fetchOkxCanonicalRates(signal);
-  return rows.map((row) => ({
+export function mapOkxSearchRate(row: CanonicalFundingRateRow): SearchExchangeRate {
+  const id = row.rawSymbol;
+  const expiry = id?.match(/-USD_UM_XPERP-(\d{6})$/)?.[1];
+  const displaySymbol = expiry !== undefined
+    ? `${row.symbol}USD UM X 合约 · 20${expiry.slice(0, 2)}.${expiry.slice(2, 4)}.${expiry.slice(4)}`
+    : id?.endsWith("-USD-SWAP") ? `${row.symbol}USD CM 永续` : undefined;
+  return {
     exchange: "OKX" as const,
     exchangeColor: "emerald",
     symbol: row.symbol,
+    ...(displaySymbol === undefined ? {} : { displaySymbol }),
     rawSymbol: row.rawSymbol,
     fundingRate: row.fundingRate,
     predictedFundingRate: row.predictedFundingRate ?? null,
@@ -499,7 +506,11 @@ async function fetchOkxRates(signal?: AbortSignal): Promise<SearchExchangeRate[]
     assetCategory: row.assetCategory,
     bestBid: row.bestBid ?? undefined,
     bestAsk: row.bestAsk ?? undefined,
-  }));
+  };
+}
+
+async function fetchOkxRates(signal?: AbortSignal): Promise<SearchExchangeRate[]> {
+  return (await fetchOkxCanonicalRates(signal, { includeExtended: true })).map(mapOkxSearchRate);
 }
 
 // ==================== Bitget Rates ====================

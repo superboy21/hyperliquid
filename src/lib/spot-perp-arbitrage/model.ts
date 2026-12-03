@@ -98,7 +98,7 @@ export function marketId(market: ArbitrageMarket): ArbitrageMarketId {
 }
 
 export function marketDisplaySymbol(market: ArbitrageMarket): string {
-  return market.kind === "spot" ? market.source.pair : market.source.symbol;
+  return market.kind === "spot" ? market.source.pair : (market.source.displaySymbol ?? market.source.symbol);
 }
 
 export function toTableRow(
@@ -143,7 +143,7 @@ export function toTableRow(
     id: marketId(market),
     market,
     exchange: source.exchange,
-    pair: source.symbol,
+    pair: marketDisplaySymbol(market),
     midpoint,
     indexPrice,
     change24h: finite(source.change24h),

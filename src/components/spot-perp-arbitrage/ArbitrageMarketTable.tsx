@@ -310,7 +310,7 @@ export default function ArbitrageMarketTable({
               <th className="w-[112px] px-2.5 py-2 text-left text-[11px] font-medium text-gray-400">
                 <div className="flex flex-col gap-1">
                   <span className="whitespace-nowrap">策略参与</span>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 whitespace-nowrap">
                     <button type="button" onClick={onStrategySelectAll} aria-label="策略全选" className="rounded border border-gray-600 px-1 py-0.5 text-[9px] text-gray-400 hover:border-gray-400 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300">全选</button>
                     <button type="button" onClick={onStrategyDeselectAll} aria-label="策略全不选" className="rounded border border-gray-600 px-1 py-0.5 text-[9px] text-gray-400 hover:border-gray-400 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-violet-300">全不选</button>
                   </div>
@@ -371,7 +371,7 @@ export default function ArbitrageMarketTable({
             <th className="w-[250px] px-2.5 py-2 text-right text-[11px] font-medium text-gray-400">
               <div className="flex flex-col items-end gap-1.5">
                 <SortHeaderButton field="spread" sort={headerSort} onSort={toggleSort}>买卖价差</SortHeaderButton>
-                <div className="flex items-center justify-end gap-1">
+                <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                   <button
                     type="button"
                     aria-pressed={strategyOpen}
@@ -445,7 +445,7 @@ export default function ArbitrageMarketTable({
                 </div>
               )}
             </th>
-            <th className="px-2.5 py-2 text-right text-[11px] font-medium text-gray-400">当前结算周期</th>
+            <th className="whitespace-nowrap px-2.5 py-2 text-right text-[11px] font-medium text-gray-400">当前结算周期</th>
             <th className="px-2.5 py-2 text-right text-[11px] font-medium text-gray-400"><SortHeaderButton field="latestSettlementRate" sort={headerSort} onSort={toggleSort}>最新结算费率</SortHeaderButton></th>
             <th className="px-2.5 py-2 text-right text-[11px] font-medium text-gray-400"><SortHeaderButton field="averageFundingRate2d" sort={headerSort} onSort={toggleSort}>平均费率（2天）</SortHeaderButton></th>
             <th className="px-2.5 py-2 text-right text-[11px] font-medium text-gray-400"><SortHeaderButton field="averageFundingRate7d" sort={headerSort} onSort={toggleSort}>平均费率（7天）</SortHeaderButton></th>
@@ -497,8 +497,8 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap"><span className={`h-2 w-2 rounded-full ${EXCHANGE_DOT_COLORS[row.exchange] ?? "bg-gray-400"}`} /><span className="text-xs text-gray-300">{row.exchange}</span></span></td>
                 <td className="px-2.5 py-2">
                   <div className="flex items-center gap-1.5 whitespace-nowrap">
-                    <span className="text-xs font-medium text-white">{row.pair}</span>
-                    <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${row.market.kind === "spot" ? "bg-emerald-500/15 text-emerald-300" : "bg-indigo-500/15 text-indigo-300"}`}>{row.market.kind === "spot" ? "Spot" : "Perp"}</span>
+                    <span className="text-xs font-medium text-white" title={row.market.kind === "perp" && row.market.source.displaySymbol ? row.market.source.rawSymbol : undefined}>{row.pair}</span>
+                    <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${row.market.kind === "spot" ? "bg-emerald-500/15 text-emerald-300" : "bg-indigo-500/15 text-indigo-300"}`}>{row.market.kind === "spot" ? "Spot" : row.exchange === "OKX" && row.market.source.rawSymbol?.includes("-USD_UM_XPERP-") ? "X-Perp" : "Perp"}</span>
                     {comboMode && leg1 && <span className="rounded bg-indigo-500 px-1 py-0.5 text-[8px] font-bold text-white">腿1</span>}
                     {comboMode && leg2 && <span className="rounded bg-fuchsia-500 px-1 py-0.5 text-[8px] font-bold text-white">腿2</span>}
                     {(detailErrors.has(id) || (spreadMode === "impact" && impactErrors.has(id))) && <span className="text-[10px] font-bold text-amber-400" title="部分详情加载失败" aria-label="部分详情加载失败">!</span>}

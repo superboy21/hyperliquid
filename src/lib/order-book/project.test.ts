@@ -70,6 +70,7 @@ describe("toBookTarget", () => {
   test("supports native per-exchange perp symbols and does not append quote twice", () => {
     for (const [exchange, rawSymbol, base, quote] of [
       ["Binance", "1000PEPEUSDT", "1000PEPE", "USDT"], ["OKX", "BTC-USDC-SWAP", "BTC", "USDC"],
+      ["OKX", "BTC-USD-SWAP", "BTC", "USD"], ["OKX", "BTC-USD_UM_XPERP-310404", "BTC", "USD"],
       ["Bitget", "SKHYNIXUSDT", "SKHYNIX", "USDT"], ["Bybit", "BTCUSDT", "BTC", "USDT"],
     ] as const) {
       expect(toBookTarget({ kind: "perp", source: { ...PERP, exchange, rawSymbol } })).toMatchObject({ exchange, rawSymbol, baseAsset: base, quoteAsset: quote });

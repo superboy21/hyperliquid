@@ -218,6 +218,11 @@ type OkxNativeInstrumentEntry = {
   baseCcy?: string;
   ctVal?: string;
   ctValCcy?: string;
+  ctType?: string;
+  ctMult?: string;
+  ruleType?: string;
+  instFamily?: string;
+  uly?: string;
   state?: string;
 };
 
@@ -234,6 +239,7 @@ type OkxNativeTickerEntry = {
 type OkxNativeOpenInterestEntry = {
   instId?: string;
   oi?: string;
+  oiCcy?: string;
   oiUsd?: string;
 };
 
@@ -338,6 +344,45 @@ function computeOkxQuoteAmount(
   }
 
   return 0;
+}
+
+function extendedOkxBase(instrument: OkxNativeInstrumentEntry | undefined): string | null {
+  if (!instrument || instrument.state !== "live" || instrument.instCategory !== "1" || !instrument.instId) return null;
+  const cm = /^([^-]+)-USD-SWAP$/.exec(instrument.instId);
+  if (cm && instrument.instType === "SWAP" && instrument.ctType === "inverse"
+    && instrument.settleCcy === cm[1]) return cm[1];
+  const x = /^([^-]+)-USD_UM_XPERP-\d{6}$/.exec(instrument.instId);
+  if (x && instrument.instType === "FUTURES" && instrument.ctType === "linear"
+    && instrument.ruleType === "xperp" && instrument.settleCcy === "USD"
+    && instrument.instFamily === `${x[1]}-USD_UM_XPERP`) return x[1];
+  return null;
+}
+
+function extendedOkxNotional(contracts: number | null, instrument: OkxNativeInstrumentEntry, base: string, price: number): number {
+  const value = parseOptionalNumber(instrument.ctVal);
+  const multiplier = instrument.ctMult ? parseOptionalNumber(instrument.ctMult) : 1;
+  if (contracts === null || contracts < 0 || value === null || value <= 0 || multiplier === null || multiplier <= 0) return 0;
+  if (instrument.ctType === "inverse" && instrument.ctValCcy === "USD") return contracts * value * multiplier;
+  if (instrument.ctType === "linear" && instrument.ctValCcy === base && price > 0) return contracts * value * multiplier * price;
+  return 0;
+}
+
+function extendedOkxTurnover(ticker: OkxNativeTickerEntry | undefined, instrument: OkxNativeInstrumentEntry, base: string, price: number): number {
+  const contracts = parseOptionalNumber(ticker?.vol24h);
+  const value = parseOptionalNumber(instrument.ctVal);
+  const multiplier = instrument.ctMult ? parseOptionalNumber(instrument.ctMult) : 1;
+  if (instrument.ctType === "inverse" && instrument.ctValCcy === "USD"
+    && contracts !== null && contracts >= 0 && value !== null && value > 0
+    && multiplier !== null && multiplier > 0) {
+    const result = contracts * value * multiplier;
+    if (Number.isFinite(result)) return result;
+  }
+  const volume = parseOptionalNumber(ticker?.volCcy24h);
+  if (volume !== null && volume >= 0 && price > 0 && Number.isFinite(price * volume)) {
+    return volume * price;
+  }
+  const fallback = extendedOkxNotional(contracts, instrument, base, price);
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : 0;
 }
 
 function toOkxBar(interval: OkxChartInterval): string {
@@ -490,6 +535,10 @@ async function readOkxDataArray<T>(response: Response, endpoint: string): Promis
   if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
     throw okxEndpointError(endpoint, "response malformed (expected data array)");
   }
+  const status = payload as { code?: unknown; msg?: unknown };
+  if (status.code !== undefined && status.code !== "0" && status.code !== 0) {
+    throw okxEndpointError(endpoint, `API error ${String(status.code)}: ${String(status.msg ?? "")}`);
+  }
 
   return (payload as { data: T[] }).data;
 }
@@ -559,7 +608,7 @@ export async function fetchNativeFundingSnapshot(
   return rejectImmediatelyOnAbort(request, signal);
 }
 
-async function fetchNativeInstruments(signal?: AbortSignal): Promise<Map<string, OkxNativeInstrumentEntry>> {
+async function fetchNativeInstruments(signal?: AbortSignal, includeExtended = false): Promise<Map<string, OkxNativeInstrumentEntry>> {
   const response = await okxFetch("/api/okx?endpoint=public/instruments&instType=SWAP", { cache: "no-store", signal });
   const rows = await readOkxDataArray<OkxNativeInstrumentEntry>(response, "public/instruments");
   throwIfOkxAborted(signal);
@@ -570,12 +619,12 @@ async function fetchNativeInstruments(signal?: AbortSignal): Promise<Map<string,
     "response contained no live USDT swap instruments",
   );
   return new Map(
-    usableRows
+    (includeExtended ? rows.filter((row) => (row.instId?.endsWith("-USDT-SWAP") === true && row.state === "live") || extendedOkxBase(row) !== null) : usableRows)
       .map((row) => [row.instId as string, row]),
   );
 }
 
-async function fetchNativeTickers(signal?: AbortSignal): Promise<Map<string, OkxNativeTickerEntry>> {
+async function fetchNativeTickers(signal?: AbortSignal, includeExtended = false): Promise<Map<string, OkxNativeTickerEntry>> {
   const response = await okxFetch("/api/okx?endpoint=market/tickers&instType=SWAP", { cache: "no-store", signal });
   const rows = await readOkxDataArray<OkxNativeTickerEntry>(response, "market/tickers");
   throwIfOkxAborted(signal);
@@ -585,12 +634,12 @@ async function fetchNativeTickers(signal?: AbortSignal): Promise<Map<string, Okx
     (row) => row.instId?.endsWith("-USDT-SWAP") === true,
     "response contained no usable USDT swap tickers",
   );
-  return new Map(usableRows.map((row) => [row.instId as string, row]));
+  return new Map((includeExtended ? rows.filter((row) => row.instId) : usableRows).map((row) => [row.instId as string, row]));
 }
 
-async function fetchNativeOpenInterest(signal?: AbortSignal): Promise<Map<string, OkxNativeOpenInterestEntry>> {
+async function fetchNativeOpenInterest(signal?: AbortSignal, instType: "SWAP" | "FUTURES" = "SWAP"): Promise<Map<string, OkxNativeOpenInterestEntry>> {
   try {
-    const response = await okxFetch("/api/okx?endpoint=public/open-interest&instType=SWAP", { cache: "no-store", signal });
+    const response = await okxFetch(`/api/okx?endpoint=public/open-interest&instType=${instType}`, { cache: "no-store", signal });
     const rows = await readOkxDataArray<OkxNativeOpenInterestEntry>(response, "public/open-interest");
     return new Map(rows.filter((row) => row.instId).map((row) => [row.instId as string, row]));
   } catch (error) {
@@ -600,9 +649,21 @@ async function fetchNativeOpenInterest(signal?: AbortSignal): Promise<Map<string
   }
 }
 
-async function fetchNativeIndexPrices(signal?: AbortSignal): Promise<Map<string, number>> {
+async function fetchOptionalFutureRows<T extends { instId?: string }>(endpoint: string, signal?: AbortSignal): Promise<Map<string, T>> {
   try {
-    const response = await okxFetch("/api/okx?endpoint=market/index-tickers&quoteCcy=USDT", {
+    const response = await okxFetch(`/api/okx?endpoint=${endpoint}&instType=FUTURES`, { cache: "no-store", signal });
+    const rows = await readOkxDataArray<T>(response, endpoint);
+    return new Map(rows.filter((row) => row.instId).map((row) => [row.instId as string, row]));
+  } catch (error) {
+    if (signal?.aborted) throwIfOkxAborted(signal);
+    warnOkxOptionalDegradation(`${endpoint} FUTURES`, error);
+    return new Map();
+  }
+}
+
+async function fetchNativeIndexPrices(signal?: AbortSignal, quoteCcy: "USDT" | "USD" = "USDT"): Promise<Map<string, number>> {
+  try {
+    const response = await okxFetch(`/api/okx?endpoint=market/index-tickers&quoteCcy=${quoteCcy}`, {
       cache: "no-store",
       signal,
     });
@@ -618,37 +679,48 @@ async function fetchNativeIndexPrices(signal?: AbortSignal): Promise<Map<string,
     return result;
   } catch (error) {
     if (signal?.aborted) throwIfOkxAborted(signal);
-    warnOkxOptionalDegradation("market/index-tickers", error);
+    warnOkxOptionalDegradation(`market/index-tickers ${quoteCcy}`, error);
     return new Map();
   }
 }
 
-async function fetchNativeRates(signal?: AbortSignal): Promise<CanonicalFundingRateRow[]> {
-  const [fundingSnapshot, instruments, tickers, openInterest, indexPrices] = await Promise.all([
+async function fetchNativeRates(signal?: AbortSignal, includeExtended = false): Promise<CanonicalFundingRateRow[]> {
+  const [fundingSnapshot, instruments, tickers, openInterest, indexPrices, futureInstruments, futureTickers, futureOpenInterest, usdIndexPrices] = await Promise.all([
     fetchNativeFundingSnapshot(signal),
-    fetchNativeInstruments(signal),
-    fetchNativeTickers(signal),
+    fetchNativeInstruments(signal, includeExtended),
+    fetchNativeTickers(signal, includeExtended),
     fetchNativeOpenInterest(signal),
     fetchNativeIndexPrices(signal),
+    includeExtended ? fetchOptionalFutureRows<OkxNativeInstrumentEntry>("public/instruments", signal) : Promise.resolve(new Map<string, OkxNativeInstrumentEntry>()),
+    includeExtended ? fetchOptionalFutureRows<OkxNativeTickerEntry>("market/tickers", signal) : Promise.resolve(new Map<string, OkxNativeTickerEntry>()),
+    includeExtended ? fetchNativeOpenInterest(signal, "FUTURES") : Promise.resolve(new Map<string, OkxNativeOpenInterestEntry>()),
+    includeExtended ? fetchNativeIndexPrices(signal, "USD") : Promise.resolve(new Map<string, number>()),
   ]);
   throwIfOkxAborted(signal);
 
   return Array.from(fundingSnapshot.entries())
     .filter(([instId, row]) => (
-      instId.endsWith("-USDT-SWAP")
-      && row.instType === "SWAP"
+      ((instId.endsWith("-USDT-SWAP") && row.instType === "SWAP")
+       || (includeExtended && extendedOkxBase(instruments.get(instId) ?? futureInstruments.get(instId)) !== null
+         && row.instType === (instruments.get(instId) ?? futureInstruments.get(instId))?.instType))
       && parseOptionalNumber(row.fundingRate) !== null
     ))
     .map(([instId, funding]) => {
-      const instrument = instruments.get(instId);
-      const ticker = tickers.get(instId);
-      const oi = openInterest.get(instId);
-      const symbol = instId.replace(/-USDT-SWAP$/i, "");
+      const instrument = instruments.get(instId) ?? futureInstruments.get(instId);
+      const ticker = tickers.get(instId) ?? futureTickers.get(instId);
+      const oi = openInterest.get(instId) ?? futureOpenInterest.get(instId);
+      const extendedBase = extendedOkxBase(instrument);
+      const symbol = extendedBase ?? instId.replace(/-USDT-SWAP$/i, "");
       const markPrice = parseOptionalNumber(funding.markPx) ?? parseOptionalNumber(ticker?.last) ?? 0;
       const lastPrice = parseOptionalNumber(ticker?.last) ?? markPrice;
       const open24h = parseOptionalNumber(ticker?.open24h) ?? 0;
 
-      const indexPrice = indexPrices.get(`${symbol}-USDT`) ?? parseOptionalNumber(funding.indexPx);
+      const usdUnderlying = instrument?.uly === `${symbol}-USD` ? instrument.uly : `${symbol}-USD`;
+      const indexPrice = extendedBase
+        ? usdIndexPrices.get(usdUnderlying) ?? parseOptionalNumber(funding.indexPx)
+        : indexPrices.get(`${symbol}-USDT`) ?? parseOptionalNumber(funding.indexPx);
+      const contracts = parseOptionalNumber(oi?.oi);
+      const extendedNotional = instrument && extendedBase ? extendedOkxNotional(contracts, instrument, extendedBase, markPrice) : 0;
 
       return {
         exchange: "okx",
@@ -667,9 +739,9 @@ async function fetchNativeRates(signal?: AbortSignal): Promise<CanonicalFundingR
         indexPrice,
         lastPrice,
         change24h: computeChangePercent(lastPrice, open24h),
-        quoteVolume: computeOkxQuoteAmount(ticker, instrument, lastPrice),
-        openInterest: parseOptionalNumber(oi?.oi) ?? 0,
-        notionalValue: parseOptionalNumber(oi?.oiUsd) ?? ((parseOptionalNumber(oi?.oi) ?? 0) * markPrice),
+        quoteVolume: instrument && extendedBase ? extendedOkxTurnover(ticker, instrument, extendedBase, lastPrice) : computeOkxQuoteAmount(ticker, instrument, lastPrice),
+        openInterest: extendedBase ? (parseOptionalNumber(oi?.oiCcy) ?? (markPrice > 0 ? extendedNotional / markPrice : 0)) : contracts ?? 0,
+        notionalValue: parseOptionalNumber(oi?.oiUsd) ?? (extendedBase ? extendedNotional : (contracts ?? 0) * markPrice),
         fundingIntervalSeconds: parseFundingIntervalSecondsFromNative(funding),
         assetCategory: getOkxAssetCategory(instId, instrument?.instCategory),
         bestBid: parseOptionalNumber(ticker?.bidPx),
@@ -678,8 +750,8 @@ async function fetchNativeRates(signal?: AbortSignal): Promise<CanonicalFundingR
     });
 }
 
-export async function fetchOkxCanonicalRates(signal?: AbortSignal): Promise<CanonicalFundingRateRow[]> {
-  return fetchNativeRates(signal);
+export async function fetchOkxCanonicalRates(signal?: AbortSignal, options: { includeExtended?: boolean } = {}): Promise<CanonicalFundingRateRow[]> {
+  return fetchNativeRates(signal, options.includeExtended === true);
 }
 
 export async function fetchOkxFundingMonitorRates(): Promise<OkxFundingMonitorRow[]> {
@@ -779,7 +851,7 @@ export async function fetchOkxCanonicalDetail(
   return {
     exchange: "okx",
     transportMode: "native",
-    symbol: rawSymbol.replace(/-USDT-SWAP$/i, ""),
+    symbol: rawSymbol.replace(/-(?:USDT-SWAP|USD-SWAP|USD_UM_XPERP-\d{6})$/i, ""),
     rawSymbol,
     marketKey: rawSymbol,
     fundingHistory,

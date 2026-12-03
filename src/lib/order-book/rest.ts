@@ -12,7 +12,7 @@ import { throwIfAborted } from "../utils/abort";
 import { clampRpiDepth, normalizeSpotRpiOrderBook } from "../rpi-book";
 import type { BookFrame, BookTarget, BookMode } from "./types";
 import { BookError } from "./types";
-import { getBookQuantityMultiplier } from "./metadata";
+import { baseQuantity, getBookQuantityUnit } from "./metadata";
 
 const slugs: Record<BookTarget["exchange"], string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit" };
 type RawBook = { bids: unknown; asks: unknown; time?: unknown; sequence?: unknown; route: string };
@@ -119,10 +119,10 @@ async function fetchOrderBookRestWithDependencies(target: BookTarget, options: {
   const { bookMode, signal } = options; throwIfAborted(signal);
   try {
     const raw = await getRaw(target, bookMode, signal, dependencies); throwIfAborted(signal);
-    const multiplier = await getBookQuantityMultiplier(target, signal);
+    const unit = await getBookQuantityUnit(target, signal);
     const normalize = (levels: unknown, side: "bid" | "ask") => {
       const normalized = normalizeBookLevels(levels, side);
-      return (target.exchange === "Lighter" ? aggregateSamePrice(normalized) : normalized).map(x => ({ ...x, quantity: x.quantity * multiplier }));
+      return (target.exchange === "Lighter" ? aggregateSamePrice(normalized) : normalized).map(x => ({ ...x, quantity: baseQuantity(x.quantity, x.price, unit) })).filter(x => Number.isFinite(x.quantity) && x.quantity > 0);
     };
     const bids = normalize(raw.bids, "bid");
     const asks = normalize(raw.asks, "ask");

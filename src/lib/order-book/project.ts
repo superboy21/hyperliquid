@@ -77,6 +77,8 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
     } else if (exchange === "Lighter") {
       assets = pairAssets(rawSymbol) ?? (present(perp.symbol) && !/^Market \d+$/i.test(perp.symbol)
         ? [perp.symbol, "USDC"] : null);
+    } else if (exchange === "OKX" && /^[A-Z0-9]+-USD_UM_XPERP-\d{6}$/.test(rawSymbol)) {
+      assets = [rawSymbol.split("-")[0], "USD"];
     } else assets = pairAssets(rawSymbol);
   }
   if (rawSymbol === null || assets === null || !present(assets[0]) || !present(assets[1])) return null;

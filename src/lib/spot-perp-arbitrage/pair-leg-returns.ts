@@ -5,7 +5,7 @@ import type { PairTradeSeries } from "./pair-trade";
 import { ANALYTICS_YEAR_MS } from "./single-market-analytics";
 
 /** Where the price used for a settlement's funding notional came from. */
-export type FundingPriceBasis = "settlement-mark" | "candle-proxy" | "mixed" | "bucket-candle";
+export type FundingPriceBasis = "settlement-mark" | "candle-proxy" | "mixed" | "bucket-candle" | "usd-face";
 
 /**
  * Why a leg's funding lane has no number, or why its number is an estimate.
@@ -49,7 +49,9 @@ export interface PairLegReturn {
    * `-side * Σ(rate × settlementPrice / entryPrice) × 100`, summed over the
    * settlements whose real time falls in [entry close, window end). A long leg
    * pays a positive rate (negative here), a short leg receives it (positive
-   * here). β does not scale this percentage and spot legs are exactly 0.
+   * here). For inverse USD-face contracts the price ratio is 1: funding in
+   * settlement coin converted at the same mark equals face × rate in USD.
+   * β does not scale this percentage and spot legs are exactly 0.
    */
   fundingReturnPercent: number | null;
   /** `priceReturnPercent + fundingReturnPercent`, only when both are known. */
@@ -522,10 +524,11 @@ function assessFunding(options: {
   window: FundingWindow;
   entryPrice: number | null;
   candles: readonly LegCandle[];
+  inverseFunding: boolean;
 }): FundingAssessment {
-  const { observations, hasHistory, side, window, entryPrice, candles } = options;
+  const { observations, hasHistory, side, window, entryPrice, candles, inverseFunding } = options;
   if (!hasHistory) return emptyAssessment("no-funding-data", true);
-  if (entryPrice === null) {
+  if (!inverseFunding && entryPrice === null) {
     return { ...emptyAssessment("entry-price-missing"), priceMissing: true };
   }
 
@@ -564,6 +567,15 @@ function assessFunding(options: {
   let coverageEndTime: number | null = null;
 
   for (const observation of included) {
+    if (inverseFunding) {
+      bases.add("usd-face");
+      weighted += observation.rawRate;
+      if (!Number.isFinite(weighted)) nonFinite = true;
+      sampleCount += observation.sampleCount;
+      if (coverageStartTime === null || observation.time < coverageStartTime) coverageStartTime = observation.time;
+      if (coverageEndTime === null || observation.time > coverageEndTime) coverageEndTime = observation.time;
+      continue;
+    }
     const price = observation.bucketLevel || observation.markPrice === null
       ? candleCloseAt(candles, observation.time)
       : observation.markPrice;
@@ -574,7 +586,7 @@ function assessFunding(options: {
     bases.add(observation.bucketLevel
       ? "bucket-candle"
       : observation.markPrice === null ? "candle-proxy" : "settlement-mark");
-    const contribution = observation.rawRate * price / entryPrice;
+    const contribution = observation.rawRate * price / entryPrice!;
     if (!Number.isFinite(contribution)) nonFinite = true;
     weighted += contribution;
     sampleCount += observation.sampleCount;
@@ -691,6 +703,7 @@ export function calculatePairLegReturns(
   entryCloseTime: number | null,
   /** Injectable clock so the future-clamping rule stays pure in tests. */
   now: number = Date.now(),
+  inverseFundingLegs: readonly [boolean, boolean] = [false, false],
 ): PairLegReturns {
   const firstSpot = legIsSpot(result, 1);
   const secondSpot = legIsSpot(result, 2);
@@ -755,6 +768,7 @@ export function calculatePairLegReturns(
       window,
       entryPrice: leg === 1 ? entryFirst : entrySecond,
       candles: legCandles(result, leg),
+      inverseFunding: inverseFundingLegs[leg - 1],
     });
   };
 

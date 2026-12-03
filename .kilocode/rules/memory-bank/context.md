@@ -8,6 +8,7 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 - Public market data for perpetual contracts and Hyperliquid HIP-3 markets
 - `/search` unified seven-exchange Spot+Perp search with source charts, ordered two-leg combinations, and visible-range analytics for Mixed, Perp/Perp, and Spot/Spot; spot lists, candles, books, and Impact depth come from the shared spot data layer (`/api/spot/[exchange]`, `src/lib/spot-*`, `src/components/spot-perp-arbitrage/SpotSearchCandlesChart.tsx`) — the standalone `/spotsearch` page and its `SpotMarketSearch` UI were removed
 - Bybit implemented across `/funding` and `/search` (spot support enables the arbitrage leg)
+- OKX `/search` includes live crypto-margined inverse swaps and USD-margined X-Perps alongside existing USDT swaps; ordinary dated futures and pre-market X-Perps are excluded, and `/funding` remains USDT-only for OKX.
 - Shared perp modules and the `SearchCandlesChart` / `ComboSearchCandlesChart` modules retain search-related filenames because `/search` uses them for Spot/Perp analysis
 - Bybit perp scope: Trading USDT LinearPerpetual instruments via paginated/cacheable metadata and bulk linear tickers (funding/L1/OI/volume), exact raw symbols, variable interval-driven annualization, lazy settled funding history, ascending normalized V5 candles, on-demand depth
 - Bybit spot and perp categories namespace identical `BTCUSDT` symbols; spot uses bulk V5 tickers/candles/books, and arbitrage keeps kind-qualified market IDs
@@ -24,6 +25,20 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 - `/search` spread/ratio charts additionally expose a “显示合成盘口” toggle for the A/B combined book: compact seven-column A leg on the left, seven-column B leg on the right, and in the center a buy block (buy A asks + sell B bids) plus a sell block (sell A bids + buy B asks). Both side books show quote amount, base amount, bid price, rank, ask price, base amount and quote amount; both amounts are per-level (quote = price × quantity, never cumulative) and their units come from that leg's own base/quote assets. In the center the buy block is displayed deepest-to-best (5→…→1) while sell stays 1→5 — display order only, so rank, segment USDT and cumulative USDT stay bound to their own level. Each direction walks both legs at equal USD notional, taking the smaller remaining amount per segment, so the cumulative USDT is the amount both legs actually meet on — never summed across legs and never either leg's full depth. Up to five segments per direction; each leg is gated at 20s freshness and the pair at 10s receipt skew, after which the synthetic tradable value stops rendering while each single-leg book keeps its last snapshot marked stale. Quote names containing `USD` (case-insensitive, so FDUSD/BUSD/TUSD count too) are treated as 1:1 with no FX conversion and non-USD pairs are unsupported. Fallback follows the single-book chain `RPI WS → normal WS → RPI REST → normal REST` with per-leg disclosure, leg swap closes and resets the sessions, and an interval change keeps them.
 
 ## Recently Completed
+
+- [x] **`/search` 结果表头防止逐字换行（2026-12-03）**：当前结算周期、买卖价差操作和策略全选按钮保持横排，窄表仍在容器内横向滚动；未改变结算数据或表格操作。浏览器实测 360px 表格容器：Top 表头由 116px 降至 63px，结算周期由六行变为一行；Impact 模式保持一行。
+
+- [x] **OKX `/search` 加入 CM 永续和 UM X 合约（2026-12-03）**：只纳入在线加密币本位逆向 `SWAP` 和 `FUTURES` 中 `ruleType=xperp` 的 USD UM X 合约，按实时目录发现各币种并保留精确 `instId`；普通交割、盘前 X、非币标的不纳入。新合约使用 USD 指数；列表以专属名称/到期日区分，支持完整 ID 精确搜索。CM 的实时/Impact 盘口按各档价格用 USD 面值换算，组合资金收益按固定 USD 面值累计；UM X 沿用线性换算。原 USDT 永续及 `/funding` 范围不变。实测实时目录：15 个币种同时有 CM 与 X，168 个币种有 X；本地页面验证 BTC/ETH 列表，BTC 两类新合约的 K 线与实时盘口均打开。
+
+- [x] **OKX `/search` 缺少 BTC 币本位永续与 X 合约（2026-12-03；调研）**：匿名 OKX 公共接口实测 `BTC-USDT-SWAP`、币本位 `BTC-USD-SWAP`、`BTC-USD_UM_XPERP-310404` 均为 live，且都有资金费率；X 合约属于 `FUTURES`、`ruleType=xperp`。`src/lib/adapters/okx.ts` 在生成搜索目录前要求 `-USDT-SWAP` 后缀及 `instType=SWAP`；直接运行项目适配器复现三者入列结果 `是/否/否`。不是搜索去重。后续若接入，需保留各自 `instId`、按类型获取元数据，并正确换算币本位盘口的 USD 面值；未修改应用代码。
+
+- [x] **科创 50 盘外页免费数据源核对（2026-12-03；未实施）**：东方财富网页行情 `stock/get` 实测支持 `1.000688`（`fltt=2`，`f170` 涨跌幅）和 `133.USDCNH`（`f43` 最新价，汇率快照复测曾断连）；腾讯 `sh000688`、新浪 `sh000688`/`fx_susdcnh` 可作候选。东财 `push2his` 的 `trends2/get`（`133.USDCNH`，`ndays=2`）实测有北京时间 `2026-12-03 00:00` 分时行，对应 `2026-12-02 16:00 UTC`；Yahoo `USDCNH=X` 的网页分钟源也实测覆盖该目标，自动接入须获授权。KraneShares 产品列表公开链接的 CSV 实测包含估值日期及唯一的美股 `KSTR` 日终 `NAV ($)` 行，不硬拼当天文件名。免费访问不等于可再分发；USD/CNH 指定时点的市场报价不是 WMR fixing，也未证明等于官方 NAV 使用的汇率。
+
+- [x] **KSTR 官方 NAV 估值口径核对（2026-12-03；调研）**：Wind 返回的 KraneShares Trust 2026-08-01 披露（涵盖 KSTR，Form 497 归档 2026-07-31）规定：可用的交易所股票报价通常取主市场最近成交，遇当地收盘后重大事件可公允估值；外币持仓按估值日市场汇率折美元，汇率时点原文为「normally at 4:00 p.m. Greenwich Mean Time」，官方 NAV 估值时点另为 NYSE 常规收盘、通常美东 16:00。查到的条款未注明人民币采用在岸 CNY 或离岸 CNH、指定报价供应商或实际夏令时切换口径。页面未实施；不把自算汇率代理当官方 NAV。
+
+- [x] **科创 50 盘外参考补充 ETF 现货与 NAV（2026-12-03；方案）**：KSTR 美股现货用于有新鲜报价时交叉校验永续，官方日终 NAV 用于计算对应估值日的 ETF 收盘溢折价，均不与永续标记价直接平均。永续与现货比较需确认合约报价比例、统一币种并按时点配对；A 股收盘无现货同刻基准时不拿旧美股收盘代替。数据源覆盖、发布时点及效果待验证，未修改应用代码。
+
+- [x] **科创 50 盘外参考页可行性调研（2026-12-02；未实施）**：Binance `KSTRUSDT` 是以美股 KSTR ETF 为标的的 `TRADIFI_PERPETUAL`，并非科创 50 指数合约。公共 API 实测 `exchangeInfo`、`constituents`、`premiumIndex`、`ticker/bookTicker`、成交/标记/参考指数分钟 K 线可返回该合约数据；成分返回过 `price: "-1"`，不可当作有效报价。建议用科创 50 官方上次收盘及同一时刻的合约标记价作为锚点做按比例折算，先用按时点配对的历史数据检验其相对“上次收盘不变”的盘外参考价值。未来拟独立路由与首页入口，复用既有 Binance 代理和图表技术，不把折算点位标成官方行情；A 股行情接入、休市精确规则和模型表现未验证。本轮未修改应用代码。
 
 - [x] **β模式按钮通俗悬停说明（2026-10-29）**：「最小方差配比」title补充按每根K线涨跌幅减少每期盈亏起伏的意义，说明非累计盈亏贴零、非最赚钱或回撤最小；保留原技术口径和不可用原因。「恢复自动 β」title补充对数价格关系贴合与每期涨跌对冲的区别，注明不保证均值回归。仅原生title文案/源码注释，无样式或算法变化。
   - **验证**：真实组件SSR新增5项回归覆盖两按钮title、最小方差不可用原因与禁用、恢复自动按钮显隐。主代理读取产物并修正无关格式变化；全量Bun 1431 pass / 0 fail（6034断言）、typecheck通过，lint在首次组合命令超时后单独重跑通过，diff check通过。日志Temp `opencode/beta-tooltip-tests.log`；未做浏览器悬停实测、未提交或推送。
@@ -383,6 +398,8 @@ export async function GET() {
 
 | Date | Changes |
 |------|---------|
+| 2026-12-03 | `/search` 动态接入 OKX 加密币本位永续与 UM X 合约，保持 `/funding` 列表原范围。 |
+| 2026-12-03 | 核对 OKX `/search` 的 USDT 永续接入限制，以及 CM 永续、X 合约的官方类型与数据可用性；仅调研。 |
 | Initial | Template created with base setup |
 | 2026-10-15 | HIP-3 dex 调整：移除 `hyna`，新增 `io` 与 `mkts`（启用 dex 为 xyz/para/io/mkts）；`/funding` 分类与徽章同步为 XYZ/Para/Io/Mkts-Hip3；README 与 memory bank 同步修正 Vntl-Hip3、Km-Hip3 历史偏差。验证：938 项 Bun 测试、typecheck、ESLint |
 | 2026-02-28 | Added Hyperliquid funding monitor with HIP-3 assets, annualized rates, and historical averages |

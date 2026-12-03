@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { SearchExchangeRate } from "../search";
+import { mapOkxSearchRate, type SearchExchangeRate } from "../search";
 import type { SpotMarketRow } from "../spot-search";
+import type { CanonicalFundingRateRow } from "../types";
 import { applySpotQuoteFilter, DEFAULT_SPOT_QUOTE_FILTER, SPOT_QUOTE_FILTERS } from "./market";
 import { asPerpMarket, asSpotMarket, marketId, toTableRow } from "./model";
 import { parseArbitrageQuery, searchArbitrageMarkets } from "./query";
@@ -33,6 +34,34 @@ describe("unified market model", () => {
     expect(marketId(perpMarketId)).toBe("perp:Binance:7");
     expect(marketId(perpSymbol)).toBe("perp:Binance:display");
     expect(marketId(spotMarket)).toBe("spot:OKX:transport");
+  });
+
+  test("OKX USDT, CM and separate X expiries can all be searched and selected independently", () => {
+    const row: CanonicalFundingRateRow = {
+      exchange: "okx", transportMode: "native", symbol: "ETH", rawSymbol: "", marketKey: "",
+      fundingRate: 0.0001, fundingIntervalSeconds: 28_800, markPrice: 100, lastPrice: 100,
+      change24h: 0, quoteVolume: 100, openInterest: 1, notionalValue: 100, assetCategory: "Crypto",
+    };
+    const ids = ["ETH-USDT-SWAP", "ETH-USD-SWAP", "ETH-USD_UM_XPERP-310404", "ETH-USD_UM_XPERP-360404"];
+    const markets = ids.map((id) => asPerpMarket(mapOkxSearchRate({ ...row, rawSymbol: id, marketKey: id })));
+    expect(markets.map((market) => toTableRow(market).pair)).toEqual([
+      "ETH", "ETHUSD CM 永续", "ETHUSD UM X 合约 · 2031.04.04", "ETHUSD UM X 合约 · 2036.04.04",
+    ]);
+    expect(markets.every((market) => market.source.symbol === "ETH")).toBe(true);
+    expect(markets.map(marketId)).toEqual(ids.map((id) => `perp:OKX:${id}`));
+    expect(searchArbitrageMarkets(markets, "ETH").markets).toEqual(markets);
+    expect(searchArbitrageMarkets(markets, "ethusd cm").markets).toEqual([markets[1]!]);
+    expect(searchArbitrageMarkets(markets, "ETHUSD UM X 合约").markets).toEqual(markets.slice(2));
+    expect(searchArbitrageMarkets(markets, "ETHUSD CM / ETHUSD UM X").markets).toEqual(markets.slice(1));
+    for (const market of markets) {
+      expect(searchArbitrageMarkets(markets, market.source.rawSymbol!.toLowerCase()).markets).toEqual([market]);
+    }
+  });
+
+  test("an exact OKX ID does not match a longer coin ending with the same symbol", () => {
+    const ondo = asPerpMarket(perp({ exchange: "OKX", symbol: "ONDO", rawSymbol: "ONDO-USD_UM_XPERP-310620" }));
+    const o = asPerpMarket(perp({ exchange: "OKX", symbol: "O", rawSymbol: "O-USD_UM_XPERP-310620" }));
+    expect(searchArbitrageMarkets([ondo, o], "o-usd_um_xperp-310620").markets).toEqual([o]);
   });
 
   test("spot table projection populates supported cells and never zero-fills perp-only cells", () => {

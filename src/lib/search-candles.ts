@@ -161,7 +161,7 @@ export function normalizeOkxSearchCandle(item: any[], intervalMs: number): Searc
     high: String(item[2] ?? 0),
     low: String(item[3] ?? 0),
     close: String(item[4] ?? 0),
-    // OKX perpetual rows are [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm].
+    // OKX SWAP and X-Perp rows carry contracts, base, and quote volume separately.
     volume: String(item[6] ?? 0),
     ...(item[7] === undefined || item[7] === null ? {} : { quoteVolume: String(item[7]) }),
   };
@@ -1126,7 +1126,7 @@ export async function fetchSearchCandles(
     fundingRates: [],
     interval,
     exchange: rate.exchange,
-    symbol: rate.symbol,
+    symbol: rate.displaySymbol ?? rate.symbol,
     provenance: createCandleSourceProvenance(rate.exchange, interval, source.sourceInterval, source.aggregateWeekly),
   };
 

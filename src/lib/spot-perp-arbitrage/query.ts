@@ -7,9 +7,16 @@ export type ParsedArbitrageQuery =
   | { kind: "normal"; term: string }
   | { kind: "combo"; mode: "spread" | "ratio"; firstTerm: string; secondTerm: string };
 
+const OKX_CONTRACT_ID = /^[a-z0-9]+-(?:usdt?-swap|usd_um_xperp-\d{6})$/i;
+
 export function parseArbitrageQuery(input: string): ParsedArbitrageQuery {
   const value = input.trim();
   if (!value) return { kind: "empty" };
+
+  // A full OKX contract ID is a single search term, not a spread expression.
+  if (OKX_CONTRACT_ID.test(value)) {
+    return { kind: "normal", term: value.toLowerCase() };
+  }
 
   const operators = [...value].filter((character) => character === "-" || character === "/");
   if (operators.length === 0) return { kind: "normal", term: value.toLowerCase() };
@@ -31,7 +38,7 @@ export function parseArbitrageQuery(input: string): ParsedArbitrageQuery {
 function identifiers(market: ArbitrageMarket): string[] {
   if (market.kind === "perp") {
     const source = market.source;
-    return [source.symbol, source.rawSymbol ?? "", source.marketId?.toString() ?? ""];
+    return [source.symbol, source.displaySymbol ?? "", source.rawSymbol ?? "", source.marketId?.toString() ?? ""];
   }
   const source = market.source;
   return [
@@ -46,6 +53,10 @@ function identifiers(market: ArbitrageMarket): string[] {
 
 export function marketMatches(market: ArbitrageMarket, term: string): boolean {
   const needle = term.trim().toLowerCase();
+  if (OKX_CONTRACT_ID.test(needle)) {
+    return market.kind === "perp" && market.source.exchange === "OKX"
+      && market.source.rawSymbol?.toLowerCase() === needle;
+  }
   return needle.length > 0 && identifiers(market).some((value) => value.toLowerCase().includes(needle));
 }
 

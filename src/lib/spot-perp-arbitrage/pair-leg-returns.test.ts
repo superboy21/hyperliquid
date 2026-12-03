@@ -128,6 +128,40 @@ function tradeFor(
 }
 
 describe("per-settlement funding formula", () => {
+  test("inverse USD-face funding works on both sides without settlement prices and leaves linear funding unchanged", () => {
+    const result = perpCombo(rows(0, 20, () => [100, 50]), [{
+      t: 8 * HOUR, r1: 0.001, r2: -0.002,
+      first: [{ time: 8 * HOUR, rate: 0.001, markPrice: 150 }],
+      second: [{ time: 10 * HOUR, rate: -0.002 }],
+    }]);
+    const trade = tradeFor(result, 2, 0);
+    result.leg2Points = (result.leg2Points ?? []).filter((point) => point.openTime !== 10 * HOUR);
+    const inverse = calculatePairLegReturns(result, trade, 20 * HOUR, HOUR, NEVER, [true, true]);
+    expect(inverse.first.fundingReturnPercent).toBeCloseTo(-0.1);
+    expect(inverse.second.fundingReturnPercent).toBeCloseTo(-0.2);
+    expect(inverse.first.fundingPriceBasis).toBe("usd-face");
+    expect(inverse.second.fundingPriceBasis).toBe("usd-face");
+    expect(inverse.second.priceMissing).toBeFalse();
+    expect(inverse.second.fundingSampleCount).toBe(1);
+    const linear = calculatePairLegReturns(result, trade, 20 * HOUR, HOUR, NEVER);
+    expect(linear.first.fundingReturnPercent).toBeCloseTo(-0.15);
+    expect(linear.second.fundingReturnPercent).toBeNull();
+    expect(linear.second.priceMissing).toBeTrue();
+  });
+
+  test("inverse funding does not require entry price and preserves positive short and negative long signs", () => {
+    const result = perpCombo(rows(0, 20, () => [100, 50]), [{
+      t: 8 * HOUR, r1: -0.001, r2: 0.002,
+      first: [{ time: 8 * HOUR, rate: -0.001 }],
+      second: [{ time: 8 * HOUR, rate: 0.002 }],
+    }]);
+    const trade = { ...tradeFor(result, 1, 0), entryFirstClose: 0, entrySecondClose: 0 };
+    const cards = calculatePairLegReturns(result, trade, 20 * HOUR, HOUR, NEVER, [true, true]);
+    expect(cards.first.fundingReturnPercent).toBeCloseTo(0.1);
+    expect(cards.second.fundingReturnPercent).toBeCloseTo(0.2);
+    expect(cards.first.priceReturnPercent).toBeNull();
+    expect(cards.first.priceMissing).toBeFalse();
+  });
   test("two settlements inside one bucket are priced individually, not with the bucket close", () => {
     const list = rows(0, 40, () => [100, 50]);
     const result = perpCombo(list, [{
