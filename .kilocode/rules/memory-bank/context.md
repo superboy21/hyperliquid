@@ -26,6 +26,8 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 表格盘口时间提示**：交易所状态旁显示各行盘口报价时间距今的秒数，每秒更新；时间未知时明确提示，不代表资金费率等其他指标的时间。
+
 - [x] **科创 50 页面改为全宽，表格一屏显示（2026-12-04）**：页面容器由 `max-w-7xl`（1280px）改为与 `/search` 相同的 `w-full px-3 sm:px-4 lg:px-5 xl:px-6`，页头同步；表格单元格内边距 `px-2.5 → px-1.5`、行高与字号收紧，「当前结算周期」改为「结算周期」，平均费率表头改为「平均 2/7/30 天」。表格宽度约 1485px → 1090px，常见桌面宽度下 16 列无需横向滚动。
   - **验证**：`bun test` 1483 通过、typecheck、lint、生产构建、`diff --check` 通过；浏览器实测表头与首行渲染正常、无 console error。
 

@@ -26,6 +26,12 @@ const valid = (n: number | null | undefined): n is number => n != null && Number
 const annualize = (n: number | null | undefined, interval: number | null | undefined) =>
   valid(n) && valid(interval) && interval > 0 ? n * 24 * 365 / interval : null;
 
+/** The book timestamp is independent of last price, funding and other metrics. */
+export function bookAge(at: number | null | undefined, now: number | null): string {
+  if (!valid(at) || at <= 0 || !valid(now) || at > now) return "盘口时间未知";
+  return `盘口报价 ${Math.floor((now - at) / 1000)}秒前`;
+}
+
 export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapshot | null; old: boolean }) {
   const [sort, setSort] = useState<{ field: Field; desc: boolean }>({ field: "turnover24h", desc: true });
   const [mode, setMode] = useState<"top" | "impact">("top");
@@ -34,10 +40,19 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
   const [custom, setCustom] = useState("3000");
   const [customError, setCustomError] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [now, setNow] = useState<number | null>(null);
   const [impactResult, setImpactResult] = useState<{ snapshot: Star50Snapshot; budget: number; revision: number; data: Star50Impact | null; error: boolean } | null>(null);
   const impactCurrent = !old && impactResult?.snapshot === snapshot && impactResult?.budget === budget && impactResult.revision === revision ? impactResult : null;
   const impact = impactCurrent?.data;
   const impactState = old ? "old" : !impactCurrent ? "loading" : impactCurrent.error ? "error" : "ready";
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [snapshot]);
 
   useEffect(() => {
     if (mode !== "impact" || !snapshot || old) return;
@@ -137,7 +152,7 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
           const result = impactFor(row);
           const status = c.status === "stale" ? "数据延迟" : c.status === "unavailable" ? "暂无数据" : c.status === "closed" ? "已休市" : "报价正常";
           return <tr key={`${c.venue}:${c.symbol}`} className="transition-colors motion-reduce:transition-none hover:bg-gray-700/50">
-            <td className={`${td} text-left font-sans`}><span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dots[c.venue] ?? "bg-gray-400"}`} />{names[c.venue] ?? c.venue}<span className="mt-1 block text-[10px] text-gray-500">{status}</span></td>
+            <td className={`${td} text-left font-sans`}><span className={`mr-1.5 inline-block h-2 w-2 rounded-full ${dots[c.venue] ?? "bg-gray-400"}`} />{names[c.venue] ?? c.venue}<span className="mt-1 block text-[10px] text-gray-500">{status}<span className="mx-1 text-gray-600">·</span>{bookAge(c.quote?.at, now)}</span></td>
             <td className={`${td} text-left font-sans`}><span className="text-xs font-medium text-white" title={c.symbol}>{displayPair(c, spot)}</span> <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${spot ? "bg-emerald-500/15 text-emerald-300" : "bg-indigo-500/15 text-indigo-300"}`}>{spot ? "Spot" : "Perp"}</span></td>
             <td className={td} title={`最新价 · ${c.quoteCurrency} · ${last ? new Date(last.at).toISOString() : "暂无时间"}${last && !lastFresh ? " · 数据延迟" : ""}`}>{fmt(last?.price)}<span className={`mt-1 block ${last && !lastFresh ? "text-amber-300" : tone(lastPremium)}`}>{last && !lastFresh ? "数据延迟" : <>{pct(lastPremium)} <span className="font-sans text-[10px]">折溢价</span></>}</span></td>
             <td className={td} title={`买一 / 卖一 · ${c.quoteCurrency} · ${c.quote ? new Date(c.quote.at).toISOString() : "暂无时间"} · ${status}`}>{fmt(c.quote?.price)}<span className={`mt-1 block ${tone(midPremium)}`}>{pct(midPremium)} <span className="font-sans text-[10px]">折溢价</span></span></td>

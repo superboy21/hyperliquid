@@ -1,10 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import MarketTable from "./market-table";
+import MarketTable, { bookAge } from "./market-table";
 import type { Comparison, Star50MarketMetrics, Star50Snapshot } from "@/lib/star50-arbitrage/types";
 
 describe("STAR50 market table presentation", () => {
+  test("shows the age of the book timestamp, not a row-wide update time", () => {
+    expect(bookAge(10_000, 12_999)).toBe("盘口报价 2秒前");
+    expect(bookAge(10_000, 13_000)).toBe("盘口报价 3秒前");
+    expect(bookAge(null, 13_000)).toBe("盘口时间未知");
+    expect(bookAge(NaN, 13_000)).toBe("盘口时间未知");
+    expect(bookAge(0, 13_000)).toBe("盘口时间未知");
+    expect(bookAge(14_000, 13_000)).toBe("盘口时间未知");
+    expect(bookAge(10_000, null)).toBe("盘口时间未知");
+  });
+
   test("matches search pair, colors and annualized/period funding layout", () => {
     const comparison = (venue: Comparison["venue"], symbol: string, quoteCurrency: Comparison["quoteCurrency"]): Comparison => ({
       venue, symbol, quoteCurrency, quote: { price: 10, bid: 9, ask: 11, at: 1 }, spreadPct: 20,
@@ -31,6 +41,7 @@ describe("STAR50 market table presentation", () => {
     expect(html).toContain('title="KSTRUSDT">KSTRUSDT');
     expect(html).toContain("bg-teal-400");
     expect(html).toContain("bg-gray-800");
+    expect(html).toContain("报价正常<span class=\"mx-1 text-gray-600\">·</span>盘口时间未知");
     expect(html).toContain('<span title="年化资金费率">+10.95%</span><span title="该期资金费率" class="block text-[10px] text-gray-500">+0.0100%</span>');
     expect(html).toContain('<span title="年化资金费率">+21.90%</span><span title="该期资金费率" class="block text-[10px] text-gray-500">+0.0200%</span>');
     expect(html).toContain("+10.00%");
@@ -48,5 +59,9 @@ describe("STAR50 market table presentation", () => {
     const zero = { ...snapshot, metrics: { "hyperliquid:xyz:KSTR": { ...metrics, predictedRate: 0 } } };
     const zeroHtml = renderToStaticMarkup(createElement(MarketTable, { snapshot: zero, old: false }));
     expect(zeroHtml).toContain('class="block text-[10px] text-gray-500">0.0000%</span>');
+    const closed = { ...snapshot, spot: { ...spot, status: "closed" as const }, perps: [{ ...hl, quote: null, status: "unavailable" as const }] };
+    const closedHtml = renderToStaticMarkup(createElement(MarketTable, { snapshot: closed, old: true }));
+    expect(closedHtml).toContain("已休市<span class=\"mx-1 text-gray-600\">·</span>盘口时间未知");
+    expect(closedHtml).toContain("暂无数据<span class=\"mx-1 text-gray-600\">·</span>盘口时间未知");
   });
 });
