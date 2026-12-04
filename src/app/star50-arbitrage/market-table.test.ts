@@ -24,8 +24,8 @@ describe("STAR50 market table presentation", () => {
     const hl = comparison("hyperliquid", "xyz:KSTR", "USDC");
     const binance = comparison("binance", "KSTRUSDT", "USDT");
     const metrics: Star50MarketMetrics = {
-      last: { price: 11, at: 1 }, indexPrice: null, change24hPct: null, premiumIndexPct: null, turnover24h: 123,
-      openInterestValue: 456, fundingIntervalHours: 8, predictedRate: 0.0001,
+      last: { price: 11, at: 1 }, indexPrice: null, change24hPct: null, premiumIndexPct: null, turnover24h: 1234.56,
+      openInterestValue: 456.24, fundingIntervalHours: 8, predictedRate: 0.0001,
       latestSettlementRate: 0.0002, average2d: 0.1, average7d: null, average30d: null,
     };
     const snapshot: Star50Snapshot = {
@@ -47,10 +47,10 @@ describe("STAR50 market table presentation", () => {
     expect(html).toContain("+10.00%");
     expect(html).not.toContain(">年化");
     expect(html).toContain('text-gray-500">买一 9.0000 / 卖一 11.0000</span>');
-    expect(html).toContain('title="24h成交额 · USDC"');
+    expect(html).toContain('title="24h成交额 · USDC">1,235</td>');
     expect(html).toMatch(/title="最新价 · USDC · [^"]+">11\.0000<span/);
     expect(html).toMatch(/title="买一 \/ 卖一 · USDT · [^"]+">10\.0000<span/);
-    expect(html).toContain('title="持仓价值 · USDC">456.00</td>');
+    expect(html).toContain('title="持仓价值 · USDC">456</td>');
     expect(html).not.toMatch(/>USDT<|>USDC</);
     const noInterval = { ...snapshot, metrics: { "hyperliquid:xyz:KSTR": { ...metrics, fundingIntervalHours: null } } };
     const missing = renderToStaticMarkup(createElement(MarketTable, { snapshot: noInterval, old: false }));

@@ -158,8 +158,8 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
             <td className={td} title={`买一 / 卖一 · ${c.quoteCurrency} · ${c.quote ? new Date(c.quote.at).toISOString() : "暂无时间"} · ${status}`}>{fmt(c.quote?.price)}<span className={`mt-1 block ${tone(midPremium)}`}>{pct(midPremium)} <span className="font-sans text-[10px]">折溢价</span></span></td>
             <td className={td}>{fmt(m?.indexPrice)}</td><td className={`${td} ${tone(m?.change24hPct)}`}>{pct(m?.change24hPct)}</td><td className={`${td} ${tone(m?.premiumIndexPct)}`}>{pct(m?.premiumIndexPct, 4)}</td>
             <td className={`${td} ${tone(m?.predictedRate)}`}>{rate(m?.predictedRate, m?.fundingIntervalHours)}</td>
-            <td className={td} title={`24h成交额 · ${c.quoteCurrency}`}>{fmt(m?.turnover24h, 2)}</td>
-            <td className={td} title={`持仓价值 · ${c.quoteCurrency}`}>{fmt(m?.openInterestValue, 2)}</td>
+            <td className={td} title={`24h成交额 · ${c.quoteCurrency}`}>{fmt(m?.turnover24h, 0)}</td>
+            <td className={td} title={`持仓价值 · ${c.quoteCurrency}`}>{fmt(m?.openInterestValue, 0)}</td>
             <td className={td} title={mode === "top" ? `买一 ${fmt(c.quote?.bid)} / 卖一 ${fmt(c.quote?.ask)} ${c.quoteCurrency} · ${status}` : `每侧 ${budget} ${c.quoteCurrency} 深度`}>
               {mode === "impact" && impactState !== "ready" ? impactState === "old" ? "已过期" : impactState === "error" ? "加载失败" : "加载中…" : mode === "impact" && result === "insufficient" ? <span className="text-amber-400">深度不足</span> : <>{valid(spread(row)) ? `${fmt(spread(row), 4)}%` : "—"}{mode === "top" && c.quote && <span className="mt-1 block text-[10px] text-gray-500">买一 {fmt(c.quote.bid)} / 卖一 {fmt(c.quote.ask)}</span>}{mode === "impact" && result && typeof result === "object" && <span className="mt-1 block text-[10px] text-gray-500">买 {fmt(result.askPrice)} / 卖 {fmt(result.bidPrice)}</span>}</>}
             </td>
