@@ -46,8 +46,12 @@ function age(value: number | null | undefined, now: number) {
   return `${Math.floor(seconds / 86400)} 天前`;
 }
 
-function Detail({ label, source, value, children }: { label: string; source: string; value: string; children: React.ReactNode }) {
-  return <div className="min-w-0 py-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium text-gray-300">{label}</h3><span className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-gray-400">{source}</span></div><p className="mt-3 break-words font-mono text-xl text-white">{value}</p><div className="mt-2 space-y-1 text-xs leading-relaxed text-gray-400">{children}</div></div>;
+export function Detail({ label, source, value, change, children }: { label: string; source: string; value: string; change?: { label: string; value: number | null | undefined }; children: React.ReactNode }) {
+  const changeValue = change?.value;
+  const changeColor = changeValue != null && Number.isFinite(changeValue)
+    ? changeValue > 0 ? "text-green-400" : changeValue < 0 ? "text-red-400" : "text-gray-400"
+    : "text-gray-400";
+  return <div className="min-w-0 py-4"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-medium text-gray-300">{label}</h3><span className="rounded border border-gray-700 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-gray-400">{source}</span></div><div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-mono text-xl"><span className="min-w-0 break-words text-white">{value}</span>{change && <span className={`whitespace-nowrap ${changeColor}`}><span className="sr-only">{change.label} </span>{percent(changeValue)}</span>}</div><div className="mt-2 space-y-1 text-xs leading-relaxed text-gray-400">{children}</div></div>;
 }
 
 export default function Dashboard() {
@@ -152,8 +156,8 @@ export default function Dashboard() {
           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-gray-700 py-5"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-300">The inputs</p><h2 id="inputs-heading" className="mt-1 text-base font-semibold text-white">计算依据</h2></div><p className="text-xs text-gray-400">各数据源更新时间可能不同</p></div>
           <div className="grid divide-y divide-gray-700 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
             <div className="sm:pr-5"><Detail label="昨日官方净值" source="MoneyDJ" value={`${number(shown?.nav?.nav)} USD`}><p>净值日期 {shown?.nav?.date ?? "—"}</p><p>MoneyDJ 当日折溢价 {percent(shown?.nav?.premiumPct)} · 非本页估算</p><p>预期日期 {shown?.expectedNavDate ?? "—"} · 近30日净值数据</p></Detail></div>
-            <div className="sm:pl-5 lg:px-5"><Detail label="USD / CNH" source="Yahoo Finance" value={number(shown?.fx?.price)}><p>F₀ 基准 {number(shown?.fxAnchor?.price)} · {time(shown?.fxAnchor?.at)}</p><p>F₀ 为 15:59 分钟收盘，近似 16:00 UTC</p><p>F₁ 最新 {time(shown?.fx?.at)}{shown?.fx && ` · ${age(shown.fx.at, now)}`}</p><p>汇率涨跌 {percent(shown?.fxChangePct)} · 应用系数 {number(shown?.fxFactor, 6)}</p></Detail></div>
-            <div className="sm:pr-5 lg:px-5"><Detail label="科创50指数" source="腾讯" value={number(shown?.index?.price, 2)}><p>行情涨跌 {percent(shown?.index?.dailyChangePct)} · 应用涨跌 {percent(shown?.appliedIndexPct)}</p><p>{shown?.index ? statusText[shown.index.status] : "暂无数据"} · {time(shown?.index?.at)}{shown?.index && ` · ${age(shown.index.at, now)}`}</p>{appliedDiffers && <p className="text-violet-300">净值已包含部分指数表现，应用涨跌与行情涨跌不同。</p>}</Detail></div>
+            <div className="sm:pl-5 lg:px-5"><Detail label="USD / CNH" source="Yahoo Finance" value={number(shown?.fx?.price)} change={{ label: "汇率涨跌", value: shown?.fxChangePct }}><p>F₀ 基准 {number(shown?.fxAnchor?.price)} · {time(shown?.fxAnchor?.at)}</p><p>F₀ 为 15:59 分钟收盘，近似 16:00 UTC</p><p>F₁ 最新 {time(shown?.fx?.at)}{shown?.fx && ` · ${age(shown.fx.at, now)}`}</p><p>汇率涨跌 {percent(shown?.fxChangePct)} · 应用系数 {number(shown?.fxFactor, 6)}</p></Detail></div>
+            <div className="sm:pr-5 lg:px-5"><Detail label="科创50指数" source="腾讯" value={number(shown?.index?.price, 2)} change={{ label: "行情涨跌", value: shown?.index?.dailyChangePct }}><p>行情涨跌 {percent(shown?.index?.dailyChangePct)} · 应用涨跌 {percent(shown?.appliedIndexPct)}</p><p>{shown?.index ? statusText[shown.index.status] : "暂无数据"} · {time(shown?.index?.at)}{shown?.index && ` · ${age(shown.index.at, now)}`}</p>{appliedDiffers && <p className="text-violet-300">净值已包含部分指数表现，应用涨跌与行情涨跌不同。</p>}</Detail></div>
             <div className="sm:pl-5"><Detail label="USDC / USDT · Binance 现货" source="Binance" value={`${number(shown?.usdcUsdt?.price, 6)} USDT`}><p>中间价 · Bid {number(shown?.usdcUsdt?.bid, 6)} / Ask {number(shown?.usdcUsdt?.ask, 6)}</p><p>1 USDT = {number(shown?.usdPerUsdt, 6)} USD · USDC 按 USD 计算</p><p>{time(shown?.usdcUsdt?.at)}{shown?.usdcUsdt && ` · ${age(shown.usdcUsdt.at, now)}`}</p></Detail></div>
           </div>
         </section>

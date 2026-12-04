@@ -26,6 +26,8 @@ The product UI now consists of `/funding` and `/search` for Hyperliquid, Gate.io
 
 ## Recently Completed
 
+- [x] **科创 50 汇率与指数涨跌突出显示**：计算依据中的 USD/CNH 汇率涨跌及科创50行情涨跌与价格并排放大显示，正值绿色、负值红色，零值及缺失使用中性色；保留原有计算口径。
+
 - [x] **科创 50 成交额与持仓价值显示精度**：表格两列使用与 `/search` 一致的 `formatVolume` 显示 K/M/B，不改变原始数值及排序。
 
 - [x] **科创 50 表格盘口时间提示**：交易所状态旁显示各行盘口报价时间距今的秒数，每秒更新；时间未知时明确提示，不代表资金费率等其他指标的时间。
