@@ -5,11 +5,21 @@ import { createOrderBookRestFetcher, fetchOrderBookRest } from "./rest";
 import { clearBookQuantityMultiplierCache } from "./metadata";
 import { cacheGateMultipliers, clearGateMultiplierCache } from "../gateio";
 
-const target = (exchange: "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit", kind: "spot" | "perp" = "spot", rawSymbol = "BTCUSDT") => ({ id: "BTC", exchange, kind, rawSymbol, baseAsset: "BTC", quoteAsset: "USDT" });
+const target = (exchange: import("./types").SpotExchangeName, kind: "spot" | "perp" = "spot", rawSymbol = "BTCUSDT") => ({ id: "BTC", exchange, kind, rawSymbol, baseAsset: "BTC", quoteAsset: "USDT" });
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; mock.restore(); clearBookQuantityMultiplierCache(); clearGateMultiplierCache(); });
 
 describe("fetchOrderBookRest", () => {
+  it("parses Aster spot and perp depth and rejects RPI", async () => {
+    const request = mock(async () => Response.json({ lastUpdateId: 12, E: 123, bids: [["10", "2"]], asks: [["11", "3"]] }));
+    globalThis.fetch = request;
+    for (const kind of ["spot", "perp"] as const) {
+      await expect(fetchOrderBookRest(target("Aster", kind), { bookMode: "rpi" })).rejects.toMatchObject({ code: "unsupported" });
+      const frame = await fetchOrderBookRest(target("Aster", kind), { bookMode: "normal" });
+      expect(frame.book).toEqual({ bids: [{ price: 10, quantity: 2 }], asks: [{ price: 11, quantity: 3 }] });
+      expect(frame.sequence).toBe("12");
+    }
+  });
   it("normalizes valid spot depth and preserves empty one-sided books", async () => {
     globalThis.fetch = mock(async () => Response.json({ lastUpdateId: 42, E: 1234, bids: [["10", "2"]], asks: [] }));
     const frame = await fetchOrderBookRest(target("Binance"), { bookMode: "normal" });
@@ -48,6 +58,32 @@ describe("fetchOrderBookRest", () => {
     const frame = await fetchOrderBookRest(target("Hyperliquid"), { bookMode: "normal" });
     expect(frame.book.bids[0]?.quantity).toBe(3);
     expect(frame.book.asks[0]?.quantity).toBe(4);
+  });
+
+  it("unwraps the Kraken spot alias and does not treat level timestamps as snapshot time", async () => {
+    globalThis.fetch = mock(async (input: RequestInfo | URL) => {
+      expect(String(input)).toContain("/0/public/Depth?");
+      expect(new URL(String(input)).searchParams.get("pair")).toBe("XBTUSD");
+      return Response.json({ error: [], result: { XXBTZUSD: { bids: [["99", "2", 1700000000], ["100", "1", 1700000050]], asks: [["101", "3", 1700000020]] } } });
+    });
+    const frame = await fetchOrderBookRest({ ...target("Kraken", "spot", "XBTUSD"), quoteAsset: "USD" }, { bookMode: "normal" });
+    expect(frame.book.bids[0]).toEqual({ price: 100, quantity: 1 });
+    expect(frame.exchangeTimeMs).toBeNull();
+  });
+
+  it("sorts Kraken perpetual depth and exposes the exchange server time", async () => {
+    const book = mock(async (symbol: string) => {
+      expect(symbol).toBe("PF_XBTUSD");
+      return { result: "success", serverTime: "2026-12-05T07:00:01.234Z", orderBook: { bids: [[1, 20], [100, 0.1]], asks: [[102, 1], [101, 0.3]] } };
+    });
+    const fetcher = createOrderBookRestFetcher({ fetchKrakenPerpOrderBook: book });
+    const perp = { ...target("Kraken", "perp", "PF_XBTUSD"), quoteAsset: "USD" };
+    await expect(fetcher(perp, { bookMode: "rpi" })).rejects.toMatchObject({ code: "unsupported" });
+    expect(book).not.toHaveBeenCalled();
+    const frame = await fetcher(perp, { bookMode: "normal" });
+    expect(frame.book.bids[0]).toEqual({ price: 100, quantity: 0.1 });
+    expect(frame.book.asks[0]).toEqual({ price: 101, quantity: 0.3 });
+    expect(frame.exchangeTimeMs).toBe(Date.parse("2026-12-05T07:00:01.234Z"));
   });
 
   it.each([

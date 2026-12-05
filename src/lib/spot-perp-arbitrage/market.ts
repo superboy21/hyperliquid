@@ -30,6 +30,36 @@ export function selectPendingBinanceOpenInterestTargets(
   ));
 }
 
+/** Unresolved Aster perps from the matched set; Aster's bulk feeds omit OI. */
+export function selectPendingAsterOpenInterestTargets(
+  matchedMarkets: readonly ArbitrageMarket[],
+): SearchExchangeRate[] {
+  return matchedMarkets.flatMap((market) => (
+    market.kind === "perp" && market.source.exchange === "Aster" && !market.source.oiLoaded && market.source.rawSymbol
+      ? [market.source]
+      : []
+  ));
+}
+
+/** Aster hydration is keyed by contract rawSymbol. */
+export function applyAsterOpenInterestHydration(
+  universe: ArbitrageMarket[],
+  hydration: BinanceOpenInterestHydration,
+): ArbitrageMarket[] {
+  if (hydration.size === 0) return universe;
+  let changed = false;
+  const next = universe.map((market) => {
+    if (market.kind !== "perp" || market.source.exchange !== "Aster" || market.source.oiLoaded || !market.source.rawSymbol) {
+      return market;
+    }
+    const hydrated = hydration.get(market.source.rawSymbol);
+    if (!hydrated) return market;
+    changed = true;
+    return { ...market, source: { ...market.source, ...hydrated, oiLoaded: true } };
+  });
+  return changed ? next : universe;
+}
+
 /** Apply successful symbol entries without changing market wrappers or unrelated source objects. */
 export function applyBinanceOpenInterestHydration(
   universe: ArbitrageMarket[],

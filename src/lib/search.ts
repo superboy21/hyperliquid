@@ -51,11 +51,13 @@ import {
 } from "@/lib/adapters/bybit";
 import type { CanonicalFundingRateRow } from "@/lib/types";
 import { calculateHistoricalFundingStatistics } from "./funding-statistics";
+import { fetchKrakenRates, fetchKrakenFunding, fetchKrakenCandles } from "./adapters/kraken";
+import { fetchAsterRates, fetchAsterFunding, fetchAsterCandles, fetchAsterOpenInterest } from "./adapters/aster";
 
 // ==================== Interfaces ====================
 
 export interface SearchExchangeRate {
-  exchange: "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit";
+  exchange: "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit" | "Kraken" | "Aster";
   exchangeColor: string;
   symbol: string;
   /** Contract label for display/search; `symbol` remains the underlying. */
@@ -342,6 +344,8 @@ export interface SearchRateDependencies {
   fetchOkxRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   fetchBitgetRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   fetchBybitRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
+  fetchKrakenRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
+  fetchAsterRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   lighterFetch?: typeof lighterFetch;
 }
 
@@ -357,7 +361,9 @@ export async function fetchAllRates(
   const fetchBitget = dependencies.fetchBitgetRates ?? fetchBitgetRates;
   const fetchBybit = dependencies.fetchBybitRates ?? fetchBybitRates;
 
-  const [hyperliquidRates, gateioRates, binanceRates, lighterRates, okxRates, bitgetRates, bybitRates] = await Promise.allSettled([
+  const fetchKraken = dependencies.fetchKrakenRates ?? (Object.keys(dependencies).length ? async () => [] : fetchKrakenRates);
+  const fetchAster = dependencies.fetchAsterRates ?? (Object.keys(dependencies).length ? async () => [] : fetchAsterRates);
+  const [hyperliquidRates, gateioRates, binanceRates, lighterRates, okxRates, bitgetRates, bybitRates, krakenRates, asterRates] = await Promise.allSettled([
     fetchHyperliquid(signal),
     fetchGateio(signal),
     fetchBinance(signal),
@@ -365,6 +371,8 @@ export async function fetchAllRates(
     fetchOkx(signal),
     fetchBitget(signal),
     fetchBybit(signal),
+    fetchKraken(signal),
+    fetchAster(signal),
   ]);
 
   throwIfAborted(signal);
@@ -413,6 +421,10 @@ export async function fetchAllRates(
     console.error("[Search] Bybit fetch failed:", bybitRates.reason);
   }
 
+  if (krakenRates.status === "fulfilled") results.push(...krakenRates.value);
+  else console.error("[Search] Kraken fetch failed:", krakenRates.reason);
+  if (asterRates.status === "fulfilled") results.push(...asterRates.value);
+  else console.error("[Search] Aster fetch failed:", asterRates.reason);
   return results;
 }
 
@@ -477,6 +489,35 @@ export async function hydrateSearchBinanceOpenInterest(
 
 const symbols = binanceRates.map((rate) => rate.symbol);
   return hydrateBinanceOpenInterest(symbols, signal);
+}
+
+/** Aster OI is per-contract (BTCUSDT and BTCUSDC share a base), so key by rawSymbol. */
+export async function hydrateSearchAsterOpenInterest(
+  rates: SearchExchangeRate[],
+  signal?: AbortSignal,
+  fetchOpenInterest: typeof fetchAsterOpenInterest = fetchAsterOpenInterest,
+  limit = 80,
+): Promise<Map<string, { openInterest: number; notionalValue: number }>> {
+  const targets = rates.filter((rate) => rate.exchange === "Aster" && rate.rawSymbol).slice(0, limit);
+  const result = new Map<string, { openInterest: number; notionalValue: number }>();
+  let next = 0;
+  const worker = async () => {
+    while (next < targets.length) {
+      throwIfAborted(signal);
+      const rate = targets[next++];
+      try {
+        const openInterest = await fetchOpenInterest(rate.rawSymbol!, signal);
+        const price = Number.isFinite(rate.markPrice) ? rate.markPrice : null;
+        if (openInterest !== null && price !== null) {
+          result.set(rate.rawSymbol!, { openInterest, notionalValue: openInterest * price });
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, targets.length) }, worker));
+  return result;
 }
 
 // ==================== OKX Rates ====================
@@ -700,6 +741,36 @@ export async function fetchDetailForSymbol(
       return fetchBitgetDetail(rate, signal, dependencies.fetchBitgetCanonicalDetail, options.priority);
     case "Bybit":
       return fetchBybitDetail(rate, signal, dependencies.fetchBybitCanonicalDetail);
+    case "Kraken": {
+      if (!rate.rawSymbol) throw new TypeError("Kraken rawSymbol is required");
+      const now = (dependencies.now ?? Date.now)();
+      const [history, candles] = await Promise.all([
+        fetchKrakenFunding(rate.rawSymbol, now, signal),
+        fetchKrakenCandles(rate.rawSymbol, "1d", signal, 30),
+      ]);
+      const averages = computeAvgFundingRates(history.map((h) => ({ time: h.time, fundingRate: h.rate })), 3600, now + 1, { requireWindowCoverage: true });
+      return {
+        lastSettlementRate: history.at(-1)?.rate ?? null,
+        avgFundingRate2d: averages.avg2d, avgFundingRate7d: averages.avg7d, avgFundingRate30d: averages.avg30d,
+        historicalVolatility: calculateSearchHistoricalVolatility(candles.slice(-30)),
+        bidAskSpread: computeBidAskSpread(rate.bestBid, rate.bestAsk),
+      };
+    }
+    case "Aster": {
+      if (!rate.rawSymbol) throw new TypeError("Aster rawSymbol is required");
+      const now = (dependencies.now ?? Date.now)();
+      const [history, candles] = await Promise.all([
+        fetchAsterFunding(rate.rawSymbol, signal),
+        fetchAsterCandles(rate.rawSymbol, "1d", 30, signal),
+      ]);
+      const averages = computeAvgFundingRates(history.map((h) => ({ time: h.time, fundingRate: h.rate })), rate.fundingInterval, now, { requireWindowCoverage: true });
+      return {
+        lastSettlementRate: history.filter((h) => h.time <= now).at(-1)?.rate ?? null,
+        avgFundingRate2d: averages.avg2d, avgFundingRate7d: averages.avg7d, avgFundingRate30d: averages.avg30d,
+        historicalVolatility: calculateSearchHistoricalVolatility(candles),
+        bidAskSpread: computeBidAskSpread(rate.bestBid, rate.bestAsk),
+      };
+    }
     case "Lighter":
       return fetchLighterDetail(
         rate.marketId,

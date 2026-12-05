@@ -17,6 +17,17 @@ afterEach(() => {
 });
 
 describe("Spot impact depth mode", () => {
+  test("Aster spot uses normal depth with supported max and rejects RPI", async () => {
+    const urls: string[] = [];
+    spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      urls.push(String(input));
+      return Response.json({ bids: [["99", "20"]], asks: [["101", "20"]] });
+    });
+    const aster = { ...row, exchange: "Aster" as const };
+    expect(await fetchSpotImpactSpread(aster, 1000, undefined, "max")).toBeCloseTo(2);
+    expect(new URL(urls[0]).searchParams.get("limit")).toBe("1000");
+    expect(await fetchSpotImpactSpread(aster, 1000, undefined, "max", "rpi")).toBeNull();
+  });
   test("defaults to standard depth and selects max without changing either overload", async () => {
     const urls: string[] = [];
     spyOn(globalThis, "fetch").mockImplementation(async (input) => {

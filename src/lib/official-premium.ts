@@ -8,13 +8,16 @@
 //   Hyperliquid 原生 POST /info {"type":"metaAndAssetCtxs"}       -> premium 字段
 //   Hyperliquid HIP-3 POST /info {"type":"metaAndAssetCtxs","dex"}-> premium 字段
 //   Binance         GET /fapi/v1/premiumIndexKlines              -> 最新 K 线 close
+//   Aster  GET /fapi/v1/premiumIndexKlines -> 最新 K 线 close（未列入 Aster V3 官方文档，用户已同意使用）
 //   Bitget          GET /api/v3/market/candles?type=premium      -> 最新 close
 //   Bybit           GET /v5/market/premium-index-price-kline     -> 最新 close
 //   Gate            GET /futures/usdt/premium_index              -> 最新 c
 //   Lighter         无 REST 官方 premium，用 min_initial_margin_fraction 重建
+//   Kraken          Unified WS ticker premium，由搜索页用 kraken-premium 适配器单独批量读取
 
 import type { SearchExchangeRate } from "./search";
 import { binanceFetch } from "./adapters/binance";
+import { fetchAsterPremium } from "./adapters/aster";
 import { requestBitget } from "./adapters/bitget";
 import { fetchNativeFundingSnapshot } from "./adapters/okx";
 import { requestBybit } from "./adapters/bybit";
@@ -195,6 +198,8 @@ export async function fetchOfficialPremium(
       }
       case "Binance":
         return await fetchBinancePremium(rawSymbol, signal);
+      case "Aster":
+        return await fetchAsterPremium(rawSymbol, signal);
       case "Bitget":
         return await fetchBitgetPremium(rawSymbol, signal);
       case "Bybit":

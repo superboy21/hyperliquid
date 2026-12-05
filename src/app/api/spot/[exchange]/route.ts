@@ -48,6 +48,10 @@ function canonicalSpotKey(exchange: string, action: string, built: { url: string
 }
 
 function isCacheableSpotPayload(exchange: string, action: string, payload: unknown): boolean {
+  if (exchange === "kraken") {
+    const root = payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
+    return Array.isArray(root?.error) && root.error.length === 0 && root.result !== null && typeof root.result === "object";
+  }
   if (action === "instruments" && exchange === "bitget") {
     const object = payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
     return object?.code === "00000" && typeof object.msg === "string" && Object.prototype.hasOwnProperty.call(object, "data");

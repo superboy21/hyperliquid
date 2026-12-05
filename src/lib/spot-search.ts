@@ -9,7 +9,9 @@ export type SpotExchangeName =
   | "Lighter"
   | "OKX"
   | "Bitget"
-  | "Bybit";
+  | "Bybit"
+  | "Kraken"
+  | "Aster";
 
 export interface SpotMarketRow {
   exchange: SpotExchangeName;
@@ -24,7 +26,7 @@ export interface SpotMarketRow {
   lastPrice?: number;
   bestBid?: number;
   bestAsk?: number;
-  change24h: number;
+  change24h: number | null;
   quoteVolume: number;
   baseVolume: number;
   fetchedAt: number;
@@ -56,6 +58,8 @@ const EXCHANGE_COLORS: Record<SpotExchangeName, string> = {
   OKX: "emerald",
   Bitget: "teal",
   Bybit: "orange",
+  Kraken: "violet",
+  Aster: "rose",
 };
 
 const QUOTES = [
@@ -121,7 +125,7 @@ function makeRow(
     lastPrice?: number;
     bestBid?: number;
     bestAsk?: number;
-    change24h?: number;
+    change24h?: number | null;
     quoteVolume?: number;
     baseVolume?: number;
   },
@@ -150,7 +154,7 @@ function makeRow(
     ...(lastPrice === undefined ? {} : { lastPrice }),
     ...(bestBid === undefined ? {} : { bestBid }),
     ...(bestAsk === undefined ? {} : { bestAsk }),
-    change24h: number(fields.change24h) ?? 0,
+    change24h: fields.change24h === null ? null : number(fields.change24h) ?? 0,
     quoteVolume: Math.max(0, number(fields.quoteVolume) ?? 0),
     baseVolume: Math.max(0, number(fields.baseVolume) ?? 0),
     fetchedAt,
@@ -238,6 +242,35 @@ function normalizeBinance(payload: unknown, fetchedAt: number): SpotMarketRow[] 
   });
 }
 
+function normalizeAster(payload: unknown, fetchedAt: number): SpotMarketRow[] {
+  const root = object(payload);
+  const instruments = object(root?.instruments);
+  const tickers = new Map<string, Record<string, unknown>>();
+  for (const value of arrayPayload(root?.tickers)) {
+    const ticker = object(value);
+    if (ticker && typeof ticker.symbol === "string") tickers.set(ticker.symbol, ticker);
+  }
+  return (Array.isArray(instruments?.symbols) ? instruments.symbols : []).flatMap((value: unknown) => {
+    const instrument = object(value);
+    if (!instrument || instrument.status !== "TRADING" || typeof instrument.symbol !== "string" ||
+        typeof instrument.baseAsset !== "string" || typeof instrument.quoteAsset !== "string") return [];
+    const ticker = tickers.get(instrument.symbol);
+    if (!ticker) return [];
+    const bid = number(ticker.bidPrice);
+    const ask = number(ticker.askPrice);
+    const row = makeRow("Aster", instrument.symbol, {
+      baseAsset: instrument.baseAsset, quoteAsset: instrument.quoteAsset,
+      lastPrice: number(ticker.lastPrice), bestBid: bid, bestAsk: ask,
+      change24h: number(ticker.priceChangePercent), quoteVolume: number(ticker.quoteVolume), baseVolume: number(ticker.volume),
+    }, fetchedAt);
+    if (!row) return [];
+    // A zero ticker value is distinct from an absent value, but is not a valid midpoint.
+    if (bid === 0) row.bestBid = 0;
+    if (ask === 0) row.bestAsk = 0;
+    return [row];
+  });
+}
+
 function normalizeOkx(payload: unknown, fetchedAt: number): SpotMarketRow[] {
   return arrayPayload(payload).flatMap((value) => {
     const row = object(value);
@@ -310,6 +343,41 @@ function normalizeBybit(payload: unknown, fetchedAt: number): SpotMarketRow[] {
   });
 }
 
+/** Both endpoints use assetVersion=1, so their result keys are canonical pairs. */
+function normalizeKraken(payload: unknown, fetchedAt: number): SpotMarketRow[] {
+  const root = object(payload);
+  const pairsEnvelope = object(root?.pairs);
+  const tickersEnvelope = object(root?.tickers);
+  if (!Array.isArray(pairsEnvelope?.error) || pairsEnvelope.error.length ||
+      !Array.isArray(tickersEnvelope?.error) || tickersEnvelope.error.length) return [];
+  const pairs = object(pairsEnvelope.result);
+  const tickers = object(tickersEnvelope.result);
+  if (!pairs || !tickers) return [];
+  const fiat = new Set(["USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF"]);
+  return Object.entries(pairs).flatMap(([key, value]) => {
+    const pair = object(value);
+    const ticker = object(tickers[key]);
+    if (!pair || !ticker || pair.status !== "online" || pair.aclass_base !== "currency" ||
+        typeof pair.base !== "string" || typeof pair.quote !== "string" || typeof pair.altname !== "string") return [];
+    const base = pair.base.toUpperCase() === "XBT" ? "BTC" : pair.base.toUpperCase();
+    const quote = pair.quote.toUpperCase();
+    // Kraken's normalized xStocks symbols retain the lowercase x suffix.
+    if (!["USD", "USDT", "USDC"].includes(quote) || fiat.has(base) || pair.base.endsWith("x")) return [];
+    const item = (key: string, index: number) => Array.isArray(ticker[key]) ? number((ticker[key] as unknown[])[index]) : undefined;
+    const last = item("c", 0);
+    const volume = item("v", 1);
+    const vwap = item("p", 1);
+    const normalized = makeRow("Kraken", pair.altname, {
+      baseAsset: base, quoteAsset: quote, marketKey: pair.altname,
+      lastPrice: last, bestBid: item("b", 0), bestAsk: item("a", 0),
+      // Kraken's ticker open is today's UTC open, not the rolling 24h open.
+      change24h: null,
+      baseVolume: volume, quoteVolume: volume !== undefined && vwap !== undefined ? volume * vwap : undefined,
+    }, fetchedAt);
+    return normalized ? [normalized] : [];
+  });
+}
+
 export function normalizeSpotMarkets(exchange: SpotExchangeName, payload: unknown, fetchedAt = Date.now()): SpotMarketRow[] {
   switch (exchange) {
     case "Hyperliquid": return normalizeHyperliquid(payload, fetchedAt);
@@ -319,10 +387,12 @@ export function normalizeSpotMarkets(exchange: SpotExchangeName, payload: unknow
     case "OKX": return normalizeOkx(payload, fetchedAt);
     case "Bitget": return normalizeBitget(payload, fetchedAt);
     case "Bybit": return normalizeBybit(payload, fetchedAt);
+    case "Kraken": return normalizeKraken(payload, fetchedAt);
+    case "Aster": return normalizeAster(payload, fetchedAt);
   }
 }
 
-const EXCHANGES: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit"];
+const EXCHANGES: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 
 // ==================== Bitget rToken (Reality Protocol) 识别 ====================
 // rToken 现货（RAAPLUSDT 等）订单经券商路由至美股撮合，ticker BBO 反映真实可成交价，
@@ -362,6 +432,17 @@ export function clearBitgetRealityCache(): void {
 export async function fetchAllSpotMarkets(signal?: AbortSignal): Promise<SpotMarketRow[]> {
   const [settled, realitySymbols] = await Promise.all([
     Promise.allSettled(EXCHANGES.map(async (exchange) => {
+      if (exchange === "Kraken" || exchange === "Aster") {
+        const [pairs, tickers] = await Promise.all([
+          spotFetch(exchange, new URLSearchParams({ action: "instruments" }), { signal }),
+          spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal }),
+        ]);
+        if (!pairs.ok || !tickers.ok) throw new Error(`${exchange} spot list failed`);
+        const instruments = await pairs.json();
+        return normalizeSpotMarkets(exchange, exchange === "Kraken"
+          ? { pairs: instruments, tickers: await tickers.json() }
+          : { instruments, tickers: await tickers.json() });
+      }
       const response = await spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal });
       if (!response.ok) throw new Error(`${exchange} spot list failed (${response.status})`);
       return normalizeSpotMarkets(exchange, await response.json());
@@ -424,6 +505,11 @@ function readBestPrices(exchange: SpotExchangeName, payload: unknown, rpi = fals
   }
   if (exchange === "Bybit" && root?.result) {
     const result = object(root.result); bids = result?.b; asks = result?.a;
+  }
+  if (exchange === "Kraken") {
+    const result = object(root?.result);
+    const book = result && object(Object.values(result)[0]);
+    bids = book?.bids; asks = book?.asks;
   }
   const priceAt = (levels: unknown): number | undefined => {
     if (!Array.isArray(levels) || levels.length === 0) return undefined;

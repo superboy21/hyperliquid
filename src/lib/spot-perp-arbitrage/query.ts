@@ -63,7 +63,7 @@ export function marketMatches(market: ArbitrageMarket, term: string): boolean {
 export type MarketKindFilter = "all" | "spot" | "perp";
 
 /** The exchanges shared by spot and perp universes. */
-export type ArbitrageExchange = "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit";
+export type ArbitrageExchange = "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit" | "Kraken" | "Aster";
 
 const EMPTY_SELECTED_EXCHANGES: ReadonlySet<ArbitrageExchange> = new Set();
 

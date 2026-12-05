@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { openPublicBookWs } from "./public";
+import { openBookWs } from "../ws";
 import type { BookError, BookFrame, BookSocket, BookTarget, BookWsOptions } from "../types";
 
 type Listener<K extends keyof WebSocketEventMap> = (event: WebSocketEventMap[K]) => void;
@@ -21,7 +22,8 @@ class FakeSocket implements BookSocket {
   send(data: string) { this.sent.push(data); }
   close() { this.readyState = 3; }
   open() { this.fire("open", new Event("open")); }
-  message(value: unknown) { this.fire("message", new MessageEvent("message", { data: JSON.stringify(value) })); }
+  message(value: unknown) { this.text(JSON.stringify(value)); }
+  text(data: string) { this.fire("message", new MessageEvent("message", { data })); }
   fire<K extends keyof WebSocketEventMap>(type: K, event: WebSocketEventMap[K]) { for (const fn of this.listeners.get(type) ?? []) fn(event); }
   listenerCount() { return [...this.listeners.values()].reduce((sum, set) => sum + set.size, 0); }
 }
@@ -35,6 +37,37 @@ function setup(t: BookTarget, bookMode: "normal" | "rpi" = "normal", getMultipli
 async function flush() { for (let i = 0; i < 8; i++) await Promise.resolve(); }
 async function waitForSocket(socket: FakeSocket) { for (let i = 0; i < 100 && socket.listenerCount() === 0; i++) await new Promise(resolve => setTimeout(resolve, 1)); }
 describe("public order book websocket", () => {
+  test.each([
+    ["spot", "XBTUSD", "BTC/USD", "wss://ws.kraken.com/v2"],
+    ["perp", "PF_XBTUSD", "PF_XBTUSD", "wss://uws.kraken.com/v2/public"],
+  ] as const)("Kraken %s validates checksums before emitting reconstructed books", (kind, rawSymbol, symbol, route) => {
+    const socket = new FakeSocket(), frames: BookFrame[] = [], errors: BookError[] = [];
+    const controller = new AbortController();
+    const cleanup = openBookWs(target("Kraken", { kind, rawSymbol, quoteAsset: "USD" }), {
+      bookMode: "normal", signal: controller.signal,
+      socketFactory: (url) => { expect(url).toBe(route); return socket; },
+      onFrame: (frame) => frames.push(frame), onError: (error) => errors.push(error),
+    });
+    try {
+      socket.open();
+      expect(JSON.parse(socket.sent[0])).toEqual({
+        method: "subscribe",
+        params: { channel: "book", depth: 100, symbol: [symbol], ...(kind === "perp" ? { asset_class: "derivatives" } : {}) },
+      });
+      const delta = `{"channel":"book","type":"update","data":[{"symbol":"${symbol}","bids":[{"price":100.0,"qty":0},{"price":99.0,"qty":0.50}],"checksum":2673037925}]}`;
+      socket.text(delta);
+      expect(frames).toHaveLength(0);
+      socket.text(`{"channel":"book","type":"snapshot","data":[{"symbol":"${symbol}","bids":[{"price":100.0,"qty":1.00}],"asks":[{"price":101.0,"qty":0.200}],"checksum":123052387,"timestamp":"2026-12-05T07:00:00.123456Z"}]}`);
+      expect(frames[0]?.exchangeTimeMs).toBe(Date.parse("2026-12-05T07:00:00.123Z"));
+      socket.text(delta);
+      expect(frames[1]?.book).toEqual({ bids: [{ price: 99, quantity: 0.5 }], asks: [{ price: 101, quantity: 0.2 }] });
+      socket.text(delta.replace("2673037925", "0"));
+      expect(errors[0]?.code).toBe("sequence-gap");
+      expect(frames).toHaveLength(2);
+      expect(socket.listenerCount()).toBe(0);
+    } finally { cleanup(); }
+  });
+
   test("Hyperliquid snapshots filter coin and cleanup removes listeners", () => {
     const h = setup(target("Hyperliquid", { rawSymbol: "dex:BTC" })); h.socket.open();
     expect(JSON.parse(h.socket.sent[0])).toEqual({ method: "subscribe", subscription: { type: "l2Book", coin: "dex:BTC" } });

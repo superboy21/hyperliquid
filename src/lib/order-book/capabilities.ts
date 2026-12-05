@@ -7,9 +7,9 @@ export interface BookCapabilities {
 
 export function getBookCapabilities(target: BookTarget): BookCapabilities {
   const reality = target.kind === "spot" && target.exchange === "Bitget" && target.isRealityToken === true;
-  const rpi = !reality && target.exchange !== "Hyperliquid" && target.exchange !== "Lighter"
+  const rpi = !reality && target.exchange !== "Hyperliquid" && target.exchange !== "Lighter" && target.exchange !== "Kraken" && target.exchange !== "Aster"
     && !(target.exchange === "Binance" && target.kind === "spot");
-  return { rest: { normal: true, rpi }, ws: { normal: !reality, rpi } };
+  return { rest: { normal: true, rpi }, ws: { normal: !reality && !(target.exchange === "Aster" && target.kind === "spot"), rpi } };
 }
 
 export interface BookAttemptPlan {
@@ -36,11 +36,14 @@ export function createBookAttemptPlan(
   const notices: BookAttemptPlan["notices"] = [];
   if (options.bookMode === "rpi") {
     if (caps[requested.transport].rpi) attempts.push(requested);
-    else notices.push({ code: "unsupported", reason: "unsupported", from: requested,
-      to: { transport: requested.transport, bookMode: "normal" },
-      message: `${target.exchange} ${target.kind} 不支持 RPI ${requested.transport.toUpperCase()} 盘口，改用普通 ${requested.transport.toUpperCase()}。` });
+    else {
+      const transport = caps[requested.transport].normal ? requested.transport : "rest";
+      notices.push({ code: "unsupported", reason: "unsupported", from: requested,
+        to: { transport, bookMode: "normal" },
+        message: `${target.exchange} ${target.kind} 不支持 RPI ${requested.transport.toUpperCase()} 盘口，改用普通 ${transport.toUpperCase()}。` });
+    }
   }
-  if (options.wsMode) attempts.push({ transport: "ws", bookMode: "normal" });
+  if (options.wsMode && caps.ws.normal) attempts.push({ transport: "ws", bookMode: "normal" });
   if (options.wsMode && options.bookMode === "rpi" && caps.rest.rpi) {
     attempts.push({ transport: "rest", bookMode: "rpi" });
   }

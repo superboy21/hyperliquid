@@ -1,4 +1,4 @@
-import { normalizeBookLevels } from "../order-book-impact";
+import { normalizeBookLevels, readKrakenPerpBook, readKrakenSpotBook } from "../order-book-impact";
 import { spotFetch } from "../spot-fetch";
 import { buildSpotUpstreamRequest } from "../spot-upstream";
 import { fetchL2Book } from "../hyperliquid";
@@ -8,18 +8,21 @@ import { okxFetch } from "../adapters/okx";
 import { lighterFetch } from "../lighter";
 import { fetchBitgetOrderBook } from "../adapters/bitget";
 import { fetchBybitOrderBook } from "../adapters/bybit";
+import { fetchKrakenPerpOrderBook } from "../adapters/kraken";
+import { fetchAsterPerpOrderBook } from "../adapters/aster";
 import { throwIfAborted } from "../utils/abort";
 import { clampRpiDepth, normalizeSpotRpiOrderBook } from "../rpi-book";
 import type { BookFrame, BookTarget, BookMode } from "./types";
 import { BookError } from "./types";
 import { baseQuantity, getBookQuantityUnit } from "./metadata";
 
-const slugs: Record<BookTarget["exchange"], string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit" };
+const slugs: Record<BookTarget["exchange"], string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster" };
 type RawBook = { bids: unknown; asks: unknown; time?: unknown; sequence?: unknown; route: string };
 type PerpAdapterBook = { bids: Array<{ price: number; baseQty: number }>; asks: Array<{ price: number; baseQty: number }> } | null;
 export interface OrderBookRestDependencies {
   fetchBitgetOrderBook?: (symbol: string, limit: number, signal: AbortSignal | undefined, request: undefined, mode: BookMode) => Promise<PerpAdapterBook>;
   fetchBybitOrderBook?: (symbol: string, limit: number, signal: AbortSignal | undefined, request: undefined, mode: BookMode) => Promise<PerpAdapterBook>;
+  fetchKrakenPerpOrderBook?: typeof fetchKrakenPerpOrderBook;
 }
 type JsonObject = Record<string, unknown>;
 const object = (v: unknown): JsonObject | null => v !== null && typeof v === "object" && !Array.isArray(v) ? v as JsonObject : null;
@@ -40,7 +43,7 @@ async function fetchSpot(target: BookTarget, mode: BookMode, signal?: AbortSigna
     if (!data) return fail("Hyperliquid returned no order book");
     return { bids: data.levels[0], asks: data.levels[1], route: "/info" };
   }
-  if (mode === "rpi" && ["Hyperliquid", "Lighter", "Binance"].includes(exchange)) throw new BookError("unsupported", `${exchange} 不支持 RPI 盘口`);
+  if (mode === "rpi" && ["Lighter", "Binance", "Kraken", "Aster"].includes(exchange)) throw new BookError("unsupported", `${exchange} 不支持 RPI 盘口`);
   if (target.isRealityToken && exchange === "Bitget") {
     if (mode === "rpi") throw new BookError("unsupported", "Bitget Reality Token 不支持 RPI 盘口");
     const params = new URLSearchParams({ action: "realityBook", symbol: target.rawSymbol, limit: "50" });
@@ -77,14 +80,32 @@ async function fetchSpot(target: BookTarget, mode: BookMode, signal?: AbortSigna
   else if (exchange === "Bybit") { const result = object(root.result); bids = result?.b; asks = result?.a; time = result?.ts; sequence = result?.u; if (root.retCode !== 0) return fail("Bybit returned an error envelope"); }
   else if (exchange === "Lighter") { bids = root.bids; asks = root.asks; time = root.timestamp; sequence = root.block_height; }
   else if (exchange === "Gate.io") { bids = root.bids; asks = root.asks; time = root.update ?? root.current; sequence = root.id; }
+  else if (exchange === "Kraken") {
+    const book = readKrakenSpotBook(root);
+    if (!book) return fail("Kraken returned an error envelope");
+    // The per-level timestamps are last updates, not the snapshot time.
+    bids = book.bids; asks = book.asks;
+  }
   else { bids = root.bids; asks = root.asks; time = root.E; sequence = root.lastUpdateId; }
   return { bids, asks, time, sequence, route: built.url.replace(/^https?:\/\/[^/]+/, "") };
 }
 
 async function getRaw(target: BookTarget, mode: BookMode, signal?: AbortSignal, dependencies: OrderBookRestDependencies = {}): Promise<RawBook> {
   if (target.kind === "spot") return fetchSpot(target, mode, signal);
-  if (mode === "rpi" && ["Hyperliquid", "Lighter"].includes(target.exchange)) throw new BookError("unsupported", `${target.exchange} 不支持 RPI 盘口`);
+  if (mode === "rpi" && ["Hyperliquid", "Lighter", "Kraken", "Aster"].includes(target.exchange)) throw new BookError("unsupported", `${target.exchange} 不支持 RPI 盘口`);
   const exchange = target.exchange;
+  if (exchange === "Aster") {
+    const data = object(await fetchAsterPerpOrderBook(target.rawSymbol, 100, signal));
+    if (!data) return fail("Aster returned an invalid order book");
+    return { bids: data.bids, asks: data.asks, time: data.E, sequence: data.lastUpdateId, route: "/fapi/v1/depth" };
+  }
+  if (exchange === "Kraken") {
+    const payload = await (dependencies.fetchKrakenPerpOrderBook ?? fetchKrakenPerpOrderBook)(target.rawSymbol, signal);
+    const book = readKrakenPerpBook(payload);
+    if (!book) return fail("Kraken returned an error envelope");
+    const serverTime = object(payload)?.serverTime;
+    return { bids: book.bids, asks: book.asks, time: typeof serverTime === "string" ? Date.parse(serverTime) : null, route: "/derivatives/api/v3/orderbook" };
+  }
   if (exchange === "Hyperliquid") {
     const data = await fetchL2Book(target.rawSymbol, signal); if (!data) return fail("Hyperliquid returned no order book");
     return { bids: data.levels[0], asks: data.levels[1], route: "/info" };

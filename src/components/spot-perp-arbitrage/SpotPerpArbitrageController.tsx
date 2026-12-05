@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchAllRates,
   fetchDetailForSymbol,
+  hydrateSearchAsterOpenInterest,
   hydrateSearchBinanceOpenInterest,
   partitionProgressiveDetailRates,
   type DetailResult,
@@ -32,6 +33,7 @@ import { toBookTarget } from "@/lib/order-book/project";
 import type { BookTarget } from "@/lib/order-book/types";
 import { useLiveOrderBook } from "@/hooks/use-live-order-book";
 import { fetchOfficialPremium, prefetchOfficialPremiumContext } from "@/lib/official-premium";
+import { fetchKrakenPremiumSnapshot } from "@/lib/adapters/kraken-premium";
 import { DETAIL_LANE_PROFILE } from "@/lib/search-detail-lanes";
 import { getSearchIntervalMs, type SearchCandleResult, type SearchChartInterval } from "@/lib/search-candles";
 import type { SpotCandleResult } from "@/lib/spot-search-candles";
@@ -43,6 +45,7 @@ import {
   SPOT_QUOTE_FILTERS,
   asPerpMarket,
   asSpotMarket,
+  applyAsterOpenInterestHydration,
   applyBinanceOpenInterestHydration,
   combineLoadedLegs,
   filterAlignedRange,
@@ -50,6 +53,7 @@ import {
   marketDisplaySymbol,
   marketId,
   searchArbitrageMarkets,
+  selectPendingAsterOpenInterestTargets,
   selectPendingBinanceOpenInterestTargets,
   toTableRow,
   transitionSelection,
@@ -129,7 +133,7 @@ const QUOTE_LABELS: Record<SpotQuoteFilter, string> = {
   all: "全部",
 };
 
-const ALL_EXCHANGES: ArbitrageExchange[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit"];
+const ALL_EXCHANGES: ArbitrageExchange[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 
 const DEFAULT_STRATEGY_DRAFT: StrategyDraftSettings = {
   minGross: String(DEFAULT_STRATEGY_SETTINGS.minGross),
@@ -426,8 +430,6 @@ export default function SpotPerpArbitrageController() {
   const impactParamsRef = useRef({ spreadMode });
   impactParamsRef.current = { spreadMode };
 
-  const premiumIndexParamsRef = useRef({ premiumIndexNotional, premiumIndexMode });
-  premiumIndexParamsRef.current = { premiumIndexNotional, premiumIndexMode };
 
   const [selection, setSelection] = useState<OrderedSelection>(EMPTY_SELECTION);
   const [chartInterval, setChartInterval] = useState<SearchChartInterval>("1d");
@@ -517,7 +519,8 @@ export default function SpotPerpArbitrageController() {
     if (!validSearch || !debouncedQuery.trim()) return;
 
     const targets = selectPendingBinanceOpenInterestTargets(searchResult.markets);
-    if (targets.length === 0) return;
+    const asterTargets = selectPendingAsterOpenInterestTargets(searchResult.markets);
+    if (targets.length === 0 && asterTargets.length === 0) return;
     const controller = new AbortController();
     oiAbortRef.current = controller;
     const active = () => (
@@ -526,16 +529,30 @@ export default function SpotPerpArbitrageController() {
       && oiResultContract === oiResultContractRef.current
     );
 
-    void hydrateSearchBinanceOpenInterest(targets, controller.signal)
-      .then((hydration) => {
-        if (!active() || hydration.size === 0) return;
-        setUniverse((current) => applyBinanceOpenInterestHydration(current, hydration));
-      })
-      .catch((error) => {
-        if (active() && !isAbortError(error)) {
-          console.warn("[SpotPerpArbitrage] Binance OI hydration failed:", error);
-        }
-      });
+    if (targets.length > 0) {
+      void hydrateSearchBinanceOpenInterest(targets, controller.signal)
+        .then((hydration) => {
+          if (!active() || hydration.size === 0) return;
+          setUniverse((current) => applyBinanceOpenInterestHydration(current, hydration));
+        })
+        .catch((error) => {
+          if (active() && !isAbortError(error)) {
+            console.warn("[SpotPerpArbitrage] Binance OI hydration failed:", error);
+          }
+        });
+    }
+    if (asterTargets.length > 0) {
+      void hydrateSearchAsterOpenInterest(asterTargets, controller.signal)
+        .then((hydration) => {
+          if (!active() || hydration.size === 0) return;
+          setUniverse((current) => applyAsterOpenInterestHydration(current, hydration));
+        })
+        .catch((error) => {
+          if (active() && !isAbortError(error)) {
+            console.warn("[SpotPerpArbitrage] Aster OI hydration failed:", error);
+          }
+        });
+    }
     return () => controller.abort();
   }, [debouncedQuery, oiResultContract, searchResult.markets, validSearch]);
 
@@ -681,7 +698,8 @@ export default function SpotPerpArbitrageController() {
     setPremiumIndexResults(new Map());
     setOfficialPremiumResults(new Map());
     setPremiumIndexErrors(new Set());
-    const { premiumIndexNotional: notional, premiumIndexMode: mode } = premiumIndexParamsRef.current;
+    const notional = premiumIndexNotional;
+    const mode = premiumIndexMode;
     if (!validSearch || searchResult.markets.length === 0) {
       setPremiumIndexLoading(new Set());
       return;
@@ -689,10 +707,50 @@ export default function SpotPerpArbitrageController() {
     const controller = new AbortController();
     premiumIndexAbortRef.current = controller;
     const markets = searchResult.markets.filter((market) => market.kind === "perp");
+    const krakenMarkets = mode === "adaptive" ? markets.filter((market) => market.source.exchange === "Kraken") : [];
+    const queuedMarkets = mode === "adaptive" ? markets.filter((market) => market.source.exchange !== "Kraken") : markets;
     setPremiumIndexLoading(new Set(markets.map((market) => String(marketId(market)))));
 
+    const finishPremium = (ids: readonly string[]) => {
+      if (!controller.signal.aborted) setPremiumIndexLoading((current) => {
+        const next = new Set(current);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    };
+    const failPremium = (ids: readonly string[], error: unknown) => {
+      if (!controller.signal.aborted && !isAbortError(error)) {
+        setPremiumIndexErrors((current) => new Set([...current, ...ids]));
+      }
+    };
+
+    // Kraken's public ticker is a WS-only premium source. One socket serves all
+    // relevant Kraken rows without blocking other venues or manual Impact.
+    if (krakenMarkets.length > 0) {
+      const ids = krakenMarkets.map((market) => String(marketId(market)));
+      const symbols = krakenMarkets.flatMap(({ source }) => source.rawSymbol ? [source.rawSymbol] : []);
+      void (async () => {
+        try {
+          const snapshot = await fetchKrakenPremiumSnapshot(symbols, controller.signal);
+          if (controller.signal.aborted) return;
+          setOfficialPremiumResults((current) => {
+            const next = new Map(current);
+            for (const market of krakenMarkets) {
+              next.set(String(marketId(market)), snapshot.get(market.source.rawSymbol ?? "") ?? null);
+            }
+            return next;
+          });
+        } catch (error) {
+          failPremium(ids, error);
+        } finally {
+          finishPremium(ids);
+        }
+      })();
+    }
+
     // 自适应模式：Hyperliquid（原生/HIP-3）与 OKX 的全量 premium 只请求一次，供逐市场查表。
-    const ctxPromise = mode === "adaptive" ? prefetchOfficialPremiumContext(controller.signal) : Promise.resolve(null);
+    const ctxPromise = mode === "adaptive" && queuedMarkets.length > 0
+      ? prefetchOfficialPremiumContext(controller.signal) : Promise.resolve(null);
 
     const fetchPremium = async (market: ArbitrageMarket) => {
       const id = String(marketId(market));
@@ -713,22 +771,14 @@ export default function SpotPerpArbitrageController() {
           if (!controller.signal.aborted) setPremiumIndexResults((current) => new Map(current).set(id, result));
         }
       } catch (error) {
-        if (!controller.signal.aborted && !isAbortError(error)) {
-          setPremiumIndexErrors((current) => new Set(current).add(id));
-        }
+        failPremium([id], error);
       } finally {
-        if (!controller.signal.aborted) {
-          setPremiumIndexLoading((current) => {
-            const next = new Set(current);
-            next.delete(id);
-            return next;
-          });
-        }
+        finishPremium([id]);
       }
     };
-    void runBounded(markets, 2, controller.signal, fetchPremium, 100);
+    void runBounded(queuedMarkets, 2, controller.signal, fetchPremium, 100);
     return () => controller.abort();
-  }, [resultKey, searchResult.markets, validSearch]);
+  }, [premiumIndexMode, premiumIndexNotional, resultKey, searchResult.markets, validSearch]);
 
   const tableRows = useMemo(() => searchResult.markets.map((market) => {
     const id = String(marketId(market));
@@ -1737,9 +1787,9 @@ export default function SpotPerpArbitrageController() {
               ) : chartError ? (
                 <div className="flex h-[520px] items-center justify-center" role="alert"><div className="text-center"><p className="text-red-400">K线加载失败</p><p className="mt-1 max-w-md text-sm text-gray-500">{chartError}</p><button type="button" onClick={() => { setExactTimeSelection(null); setChartRetry((current) => current + 1); }} className="mt-4 rounded border border-gray-600 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">重试</button></div></div>
               ) : chartPayload?.kind === "single" && chartPayload.leg.kind === "perp" && visibleSinglePerp && visibleSinglePerp.candles.length > 0 ? (
-                 <><SearchCandlesChart symbol={visibleSinglePerp.symbol} exchange={visibleSinglePerp.exchange} exchangeColor={chartPayload.leg.market.source.exchangeColor} interval={chartInterval} candles={visibleSinglePerp.candles} fundingRates={visibleSinglePerp.fundingRates} showVolume={showBaseVolume} provenance={chartPayload.leg.original.provenance} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} timeZone={chartTimeZone} /><SingleMarketAnalyticsDashboard candles={visibleSinglePerp.candles} funding={visibleSinglePerp.fundingRates} selection={exactTimeSelection} marketLabel={`${visibleSinglePerp.exchange} ${visibleSinglePerp.symbol}${chartPayload.leg.market.source.displaySymbol ? "" : " Perp"}`} marketKind="perp" timeZone={chartTimeZone} /></>
+                 <><SearchCandlesChart symbol={visibleSinglePerp.symbol} exchange={visibleSinglePerp.exchange} exchangeColor={chartPayload.leg.market.source.exchangeColor} interval={chartInterval} candles={visibleSinglePerp.candles} fundingRates={visibleSinglePerp.fundingRates} showVolume={showBaseVolume} provenance={chartPayload.leg.original.provenance} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} timeZone={chartTimeZone} /><SingleMarketAnalyticsDashboard candles={visibleSinglePerp.candles} funding={visibleSinglePerp.fundingRates} selection={exactTimeSelection} marketLabel={`${visibleSinglePerp.exchange} ${visibleSinglePerp.symbol}${chartPayload.leg.market.source.displaySymbol ? "" : " Perp"}`} marketKind="perp" timeZone={chartTimeZone} provenance={chartPayload.leg.original.provenance} /></>
               ) : chartPayload?.kind === "single" && chartPayload.leg.kind === "spot" && visibleSingleSpot && visibleSingleSpot.candles.length > 0 ? (
-                <><SpotSearchCandlesChart exchange={visibleSingleSpot.exchange} symbol={visibleSingleSpot.symbol} interval={chartInterval} candles={visibleSingleSpot.candles} showBaseVolume={showBaseVolume} provenance={chartPayload.leg.original.provenance} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} timeZone={chartTimeZone} /><SingleMarketAnalyticsDashboard candles={visibleSingleSpot.candles} selection={exactTimeSelection} marketLabel={`${visibleSingleSpot.exchange} ${visibleSingleSpot.symbol} Spot`} marketKind="spot" timeZone={chartTimeZone} /></>
+                <><SpotSearchCandlesChart exchange={visibleSingleSpot.exchange} symbol={visibleSingleSpot.symbol} interval={chartInterval} candles={visibleSingleSpot.candles} showBaseVolume={showBaseVolume} provenance={chartPayload.leg.original.provenance} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} timeZone={chartTimeZone} /><SingleMarketAnalyticsDashboard candles={visibleSingleSpot.candles} selection={exactTimeSelection} marketLabel={`${visibleSingleSpot.exchange} ${visibleSingleSpot.symbol} Spot`} marketKind="spot" timeZone={chartTimeZone} provenance={chartPayload.leg.original.provenance} /></>
               ) : chartPayload?.kind === "perp-combo" && visiblePerpCombo && visiblePerpCombo.candles.length > 1 ? (
                 <ComboSearchCandlesChart data={visiblePerpCombo} pairAnalysis={pairAnalysis} pairTradeAnalysis={fitAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} interval={chartInterval} showVolume={showBaseVolume} onToggleVolume={() => setShowBaseVolume((current) => !current)} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} onPairViewportChange={weighting.view === "pair-trade" ? onPairViewportChange : undefined} view={weighting.view} timeZone={chartTimeZone} />
               ) : chartPayload?.kind === "spot-combo" && visibleSpotCombo && visibleSpotCombo.points.length > 1 ? (

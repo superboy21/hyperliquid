@@ -1,6 +1,6 @@
 // ==================== Impact Price (VWAP) Calculation ====================
 // Computes volume-weighted average price by sweeping order book depth
-// across a configurable notional threshold (default $1000) for all 6 exchanges.
+// across a configurable notional threshold.
 
 import { fetchL2Book } from "./hyperliquid";
 import { lighterFetch, getMarketMap } from "./lighter";
@@ -8,6 +8,8 @@ import { binanceFetch } from "./adapters/binance";
 import { okxFetch } from "./adapters/okx";
 import { fetchBitgetImpactSpread, fetchBitgetImpactSpreadDetail, fetchBitgetOrderBook } from "./adapters/bitget";
 import { fetchBybitImpactSpread, fetchBybitImpactSpreadDetail, fetchBybitOrderBook, type BybitRequest } from "./adapters/bybit";
+import { fetchKrakenPerpOrderBook } from "./adapters/kraken";
+import { fetchAsterPerpOrderBook } from "./adapters/aster";
 import { bookTopBbo, clampRpiDepth, type BookMode } from "./rpi-book";
 import { requireBitgetRawSymbol, type SearchExchangeRate } from "./search";
 import { getGateOrderBook, getGateQuantoMultiplier } from "./gateio";
@@ -15,6 +17,8 @@ import { baseQuantity, getOkxImpactQuantityUnit, okxInstrumentCategory, type Qua
 import {
   computeOrderBookImpactDetail,
   computeOrderBookImpactSpread,
+  normalizeBookLevels,
+  readKrakenPerpBook,
   resolvePerpImpactDepth,
   type ImpactDepthMode,
   type NormalizedBookLevel,
@@ -312,6 +316,17 @@ async function fetchImpactOrderBook(
   bookMode: BookMode = "normal",
 ): Promise<NormalizedOrderBook | "no_ctVal" | "no_multiplier" | null> {
   switch (exchange) {
+    case "Aster": {
+      if (bookMode === "rpi") return null;
+      try {
+        const data = await fetchAsterPerpOrderBook(rawSymbol, resolvePerpImpactDepth("Aster", depthMode), signal);
+        if (!data || typeof data !== "object" || !("bids" in data) || !("asks" in data) || !Array.isArray(data.bids) || !Array.isArray(data.asks)) return null;
+        return { bids: normalizeBookLevels(data.bids, "bid"), asks: normalizeBookLevels(data.asks, "ask") };
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        return null;
+      }
+    }
     case "Hyperliquid": return fetchHyperliquidBook(rawSymbol, signal);
     case "Gate.io": { const b = await fetchGateioBook(rawSymbol, resolvePerpImpactDepth("Gate.io", depthMode), signal, bookMode); return b === "no_multiplier" ? b : b; }
     case "Binance":
@@ -326,6 +341,21 @@ async function fetchImpactOrderBook(
       return fetchOkxBook(rawSymbol, unit, depth, signal, bookMode);
     }
     case "Lighter": return fetchLighterBook(rawSymbol, resolvePerpImpactDepth("Lighter", depthMode), signal);
+    case "Kraken": {
+      if (bookMode === "rpi") return null;
+      try {
+        const book = readKrakenPerpBook(await fetchKrakenPerpOrderBook(rawSymbol, signal));
+        if (!book || !Array.isArray(book.bids) || !Array.isArray(book.asks)) return null;
+        // Kraken sends the full book. Sort before applying the local depth limit.
+        const depth = resolvePerpImpactDepth("Kraken", depthMode);
+        const bids = normalizeBookLevels(book.bids, "bid");
+        const asks = normalizeBookLevels(book.asks, "ask");
+        return { bids: bids.slice(0, depth), asks: asks.slice(0, depth) };
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        return null;
+      }
+    }
     default: return null;
   }
 }

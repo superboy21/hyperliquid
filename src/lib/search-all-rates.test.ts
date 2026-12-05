@@ -15,6 +15,8 @@ function canonical(
     OKX: "emerald",
     Bitget: "teal",
     Bybit: "orange",
+    Kraken: "purple",
+    Aster: "orange",
   };
   return {
     exchange,
@@ -56,6 +58,8 @@ const testDependencies = (): SearchRateDependencies => ({
   fetchBinanceRates: async () => [{ ...canonical("Binance", "BTC", "BTCUSDT"), predictedFundingRate: binancePredictedFundingRate }],
   fetchOkxRates: async () => [{ ...canonical("OKX", "BTC", "BTC-USDT-SWAP"), predictedFundingRate: okxPredictedFundingRate }],
   fetchBitgetRates: async () => [{ ...canonical("Bitget", "BTC", "BTCUSDT"), predictedFundingRate: bitgetPredictedFundingRate }],
+  fetchKrakenRates: async () => [canonical("Kraken", "BTC", "PF_XBTUSD", 0.0003)],
+  fetchAsterRates: async () => [canonical("Aster", "BTC", "BTCUSD1")],
   fetchBybitRates: async () => {
     if (bybitFails) throw new Error("bybit down");
     return [{ ...canonical("Bybit", "BTC", "BTCUSDT"), predictedFundingRate: bybitPredictedFundingRate }];
@@ -74,14 +78,16 @@ const testDependencies = (): SearchRateDependencies => ({
 });
 
 describe("fetchAllRates integration", () => {
-  test("aggregates all seven exchanges into a single rate list", async () => {
+  test("aggregates all nine exchanges into a single rate list", async () => {
     const rates = await fetchAllRates(testDependencies());
     expect(rates.map((rate) => rate.exchange).sort()).toEqual([
+      "Aster",
       "Binance",
       "Bitget",
       "Bybit",
       "Gate.io",
       "Hyperliquid",
+      "Kraken",
       "Lighter",
       "OKX",
     ]);
@@ -92,6 +98,8 @@ describe("fetchAllRates integration", () => {
       exchangeColor: "orange",
       fundingInterval: 28800,
     });
+    expect(rates.find((rate) => rate.exchange === "Kraken")).toMatchObject({ rawSymbol: "PF_XBTUSD", predictedFundingRate: 0.0003 });
+    expect(rates.find((rate) => rate.exchange === "Aster")).toMatchObject({ rawSymbol: "BTCUSD1" });
   });
 
   test("uses only the Lighter PONS row for the live upcoming funding prediction", async () => {
@@ -208,6 +216,7 @@ describe("fetchAllRates integration", () => {
       fetchOkxRates: fetcher,
       fetchBitgetRates: fetcher,
       fetchBybitRates: fetcher,
+      fetchKrakenRates: fetcher,
       lighterFetch: async (_endpoint, _params, init) => {
         received.push(init?.signal ?? undefined);
         return Response.json({ funding_rates: [], order_book_stats: [], order_book_details: [] });
@@ -215,7 +224,7 @@ describe("fetchAllRates integration", () => {
     };
 
     await fetchAllRates(dependencies, controller.signal);
-    expect(received).toHaveLength(9);
+    expect(received).toHaveLength(10);
     expect(received.every((signal) => signal === controller.signal)).toBe(true);
   });
 

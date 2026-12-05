@@ -25,6 +25,9 @@ function array(value: unknown): unknown[] | null { return Array.isArray(value) ?
 function config(target: BookTarget, mode: "normal" | "rpi") {
   const symbol = target.rawSymbol;
   switch (target.exchange) {
+    case "Aster":
+      if (mode === "rpi" || target.kind === "spot") throw fail("unsupported", "Aster 不支持此 WS 盘口");
+      return { url: `wss://fstream.asterdex.com/stream?streams=${symbol.toLowerCase()}@depth20@100ms`, route: `${symbol.toLowerCase()}@depth20@100ms`, venue: "binance" as const };
     case "Binance":
       if (mode === "rpi" && target.kind === "spot") throw fail("unsupported", "Binance spot RPI WS 不受支持");
       if (mode === "rpi") return { url: `wss://fstream.binance.com/ws/${symbol.toLowerCase()}@rpiDepth@500ms`, route: `${symbol.toLowerCase()}@rpiDepth@500ms`, venue: "binance" as const };
@@ -226,7 +229,8 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
         let parsed: unknown;
         try { parsed = JSON.parse(raw) as unknown; }
         catch { report(fail("invalid-payload", "WS 消息不是有效 JSON")); return; }
-        const msg = object(parsed);
+        const envelope = object(parsed);
+        const msg = target.exchange === "Aster" ? object(field(envelope, "data")) : envelope;
         if (!msg) return;
         if (field(msg, "op") === "pong" || field(msg, "event") === "subscribe" || field(msg, "event") === "login" || field(msg, "event") === "unsubscribe") return;
         if (field(msg, "event") === "error" || (venue === "bybit" && field(msg, "success") === false) || (venue === "bitget" && field(msg, "event") === "error")) {

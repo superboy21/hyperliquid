@@ -31,7 +31,7 @@ const INTERVAL_MS: Record<SpotChartInterval, number> = {
 };
 
 const MAX_CANDLES: Record<SpotExchangeName, number> = {
-  Binance: 1000, OKX: 300, "Gate.io": 1000, Bitget: 1000, Hyperliquid: 5000, Lighter: 500, Bybit: 1000,
+  Binance: 1000, OKX: 300, "Gate.io": 1000, Bitget: 1000, Hyperliquid: 5000, Lighter: 500, Bybit: 1000, Kraken: 721, Aster: 1000,
 };
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -68,11 +68,21 @@ export function normalizeSpotCandles(
     const result = object(root?.result);
     rows = Array.isArray(result?.list) ? result.list : rows;
   }
+  if (exchange === "Kraken") {
+    if (!Array.isArray(root?.error) || root.error.length !== 0) return [];
+    const result = object(root?.result);
+    rows = result ? Object.entries(result).find(([key, value]) => key !== "last" && Array.isArray(value))?.[1] as unknown[] ?? [] : [];
+  }
   const result: SpotCandlePoint[] = [];
   for (const value of rows) {
     let normalized: SpotCandlePoint | null = null;
     if (Array.isArray(value)) {
-      if (exchange === "Gate.io") {
+      if (exchange === "Kraken") {
+        // [time, open, high, low, close, vwap, volume, count]
+        const volume = Number(value[6]);
+        const vwap = Number(value[5]);
+        normalized = candle(value[0], [value[1], value[2], value[3], value[4], value[6], Number.isFinite(volume * vwap) ? volume * vwap : undefined], interval);
+      } else if (exchange === "Gate.io") {
         // [timestamp, quote volume, close, high, low, open, base volume]
         normalized = candle(value[0], [value[5], value[3], value[4], value[2], value[6], value[1]], interval);
       } else if (exchange === "Bitget") {
@@ -165,7 +175,7 @@ export function resolveSpotCandleSource(
   interval: SpotChartInterval,
   purpose: SpotCandlePurpose = "single",
 ): { sourceInterval: SpotChartInterval; aggregateWeekly: boolean } {
-  if (interval === "1w" && exchange === "Lighter") {
+  if (interval === "1w" && (exchange === "Lighter" || exchange === "Kraken")) {
     return { sourceInterval: "1d", aggregateWeekly: true };
   }
   if (interval === "1w" && exchange === "Hyperliquid" && purpose === "combo") {
@@ -269,7 +279,16 @@ export async function fetchSpotCandlesWithLimit(
   const response = await spotFetch(row.exchange, params, { signal });
   if (!response.ok) throw new Error(`${row.exchange} spot candles failed (${response.status})`);
   let candles = normalizeSpotCandles(row.exchange, await response.json(), effectiveInterval);
-  if (aggregateWeekly) candles = aggregateSpotDailyToWeekly(candles);
+  if (aggregateWeekly) {
+    // Kraken only exposes its latest 720 completed daily candles plus current.
+    // Do not present an incomplete oldest week as a full historical week.
+    if (row.exchange === "Kraken" && candles.length && candles[0].openTime !== monday(candles[0].openTime)) {
+      const firstWeek = monday(candles[0].openTime);
+      candles = candles.filter((point) => monday(point.openTime) !== firstWeek);
+    }
+    candles = aggregateSpotDailyToWeekly(candles);
+  }
+  if (row.exchange === "Kraken") candles = takeMostRecentCandles(candles, limit);
   return {
     candles, interval, exchange: row.exchange, symbol: row.pair,
     provenance: createCandleSourceProvenance(row.exchange, interval, effectiveInterval, aggregateWeekly),

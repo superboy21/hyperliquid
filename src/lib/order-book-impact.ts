@@ -33,6 +33,8 @@ export const STANDARD_SPOT_IMPACT_DEPTH_LIMITS = {
   Bitget: 100,
   // V5 spot orderbook accepts exactly 1/50/200 levels.
   Bybit: 50,
+  Kraken: 100,
+  Aster: 100,
 } as const;
 
 export const MAX_SPOT_IMPACT_DEPTH_LIMITS = {
@@ -43,6 +45,8 @@ export const MAX_SPOT_IMPACT_DEPTH_LIMITS = {
   Lighter: 250,
   Bitget: 150,
   Bybit: 200,
+  Kraken: 500,
+  Aster: 1000,
 } as const;
 
 export const STANDARD_PERP_IMPACT_DEPTH_LIMITS = {
@@ -54,6 +58,8 @@ export const STANDARD_PERP_IMPACT_DEPTH_LIMITS = {
   Bitget: 100,
   // V5 linear orderbook accepts exactly 1/25/100/500 levels; mirrors the Bybit adapter.
   Bybit: 100,
+  Kraken: 100,
+  Aster: 100,
 } as const;
 
 export const MAX_PERP_IMPACT_DEPTH_LIMITS = {
@@ -64,6 +70,8 @@ export const MAX_PERP_IMPACT_DEPTH_LIMITS = {
   Lighter: 250,
   Bitget: 1000,
   Bybit: 500,
+  Kraken: 500,
+  Aster: 1000,
 } as const;
 
 /** Compatibility alias for the original standard perpetual policy. */
@@ -83,6 +91,19 @@ function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+/** REST Depth is requested for one exact pair; Kraken can return a different key alias. */
+export function readKrakenSpotBook(payload: unknown): Record<string, unknown> | null {
+  const root = object(payload);
+  if (!Array.isArray(root?.error) || root.error.length !== 0) return null;
+  const entries = Object.values(object(root.result) ?? {});
+  return entries.length === 1 ? object(entries[0]) : null;
+}
+
+export function readKrakenPerpBook(payload: unknown): Record<string, unknown> | null {
+  const root = object(payload);
+  return root?.result === "success" ? object(root.orderBook) : null;
+}
+
 export function normalizeBookLevels(levels: unknown, side: BookSide): NormalizedBookLevel[] {
   if (!Array.isArray(levels)) return [];
   const parsed = levels.flatMap((value): NormalizedBookLevel[] => {
@@ -99,6 +120,9 @@ export function normalizeSpotOrderBook(exchange: SpotExchangeName, payload: unkn
   if (!root) return null;
   let bids: unknown = root.bids;
   let asks: unknown = root.asks;
+  if (exchange === "Kraken") {
+    const book = readKrakenSpotBook(root); bids = book?.bids; asks = book?.asks;
+  }
   if (exchange === "Hyperliquid" && Array.isArray(root.levels)) [bids, asks] = root.levels;
   if (exchange === "OKX" && Array.isArray(root.data)) {
     const book = object(root.data[0]); bids = book?.bids; asks = book?.asks;

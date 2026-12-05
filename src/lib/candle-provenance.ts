@@ -50,7 +50,7 @@ export function createCandleSourceProvenance(
       sourceInterval,
       sourceKind: exchange === "Bitget" || exchange === "OKX"
         ? "official 1Wutc"
-        : exchange === "Binance" || exchange === "Gate.io" || exchange === "Bybit"
+        : exchange === "Binance" || exchange === "Aster" || exchange === "Gate.io" || exchange === "Bybit"
           ? "official UTC"
           : "official native interval",
       quoteTurnover,

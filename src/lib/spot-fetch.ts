@@ -11,7 +11,7 @@ import { sleep, throwIfAborted } from "./utils/abort";
 
 const SLUGS: Record<SpotExchangeName, string> = {
   Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance",
-  Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit",
+  Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster",
 };
 export const SPOT_DIRECT_TIMEOUT_MS = 15_000;
 

@@ -5,10 +5,17 @@ import type { BookTarget, SpotExchangeName } from "./types";
 const target: BookTarget = { id: "spot:Gate:BTC", exchange: "Gate.io", kind: "spot", rawSymbol: "BTC_USDT", baseAsset: "BTC", quoteAsset: "USDT" };
 
 describe("order book capabilities and attempt policy", () => {
+  test("Aster has no RPI and spot is REST-only", () => {
+    for (const kind of ["spot", "perp"] as const) {
+      const book = { ...target, exchange: "Aster" as const, kind };
+      expect(getBookCapabilities(book)).toEqual({ rest: { normal: true, rpi: false }, ws: { normal: kind === "perp", rpi: false } });
+      if (kind === "spot") expect(createBookAttemptPlan(book, { bookMode: "normal", wsMode: true }).attempts).toEqual([{ transport: "rest", bookMode: "normal" }]);
+    }
+  });
   test("supports RPI by product and transport rather than display name alone", () => {
-    const exchanges: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit"];
+    const exchanges: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken"];
     for (const exchange of exchanges) for (const kind of ["spot", "perp"] as const) {
-      const rpi = exchange !== "Hyperliquid" && exchange !== "Lighter" && !(exchange === "Binance" && kind === "spot");
+      const rpi = !["Hyperliquid", "Lighter", "Kraken"].includes(exchange) && !(exchange === "Binance" && kind === "spot");
       expect(getBookCapabilities({ ...target, exchange, kind })).toEqual({ rest: { normal: true, rpi }, ws: { normal: true, rpi } });
     }
   });

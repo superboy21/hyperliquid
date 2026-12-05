@@ -14,6 +14,8 @@ import { requestGate } from "./gate-upstream";
 import { requireBitgetRawSymbol, requireBybitRawSymbol, type SearchExchangeRate } from "./search";
 import { createCandleSourceProvenance, type CandleSourceProvenance } from "./candle-provenance";
 import { calculateHistoricalFundingStatistics } from "./funding-statistics";
+import { fetchKrakenCandles, fetchKrakenFunding } from "./adapters/kraken";
+import { asterFetch, fetchAsterCandles } from "./adapters/aster";
 
 // ==================== Types ====================
 
@@ -759,6 +761,9 @@ async function fetchBinanceFundingHistory(
   symbol: string,
   cutoffTime: number = 0,
   signal?: AbortSignal,
+  // Aster serves the same Binance-shaped `fundingRate` endpoint.
+  fetcher: (endpoint: string, params: string, init?: RequestInit) => Promise<Response> = binanceFetch,
+  venue = "Binance",
 ): Promise<{ time: number; rate: number; markPrice?: number }[]> {
   try {
     const allData: { time: number; rate: number; markPrice?: number }[] = [];
@@ -774,7 +779,7 @@ async function fetchBinanceFundingHistory(
       throwIfAborted(signal);
 
       const startTime = Math.max(cutoffTime, currentEndTime - batchMs);
-      const response = await binanceFetch("fundingRate", `symbol=${encodeURIComponent(symbol)}&limit=1000&startTime=${startTime}&endTime=${currentEndTime}`, { signal });
+      const response = await fetcher("fundingRate", `symbol=${encodeURIComponent(symbol)}&limit=1000&startTime=${startTime}&endTime=${currentEndTime}`, { signal });
       if (!response.ok) break;
 
       const data = await response.json();
@@ -811,7 +816,7 @@ async function fetchBinanceFundingHistory(
       .sort((a, b) => a.time - b.time);
   } catch (error) {
     if (isAbortLikeError(error) || signal?.aborted) return [];
-    console.error("[SearchCandles] Binance funding history failed:", error);
+    console.error(`[SearchCandles] ${venue} funding history failed:`, error);
     return [];
   }
 }
@@ -1118,19 +1123,30 @@ export async function fetchSearchCandles(
   options: CandleFetchOptions = {},
 ): Promise<SearchCandleResult> {
   const purpose = options.purpose ?? "single";
-  const source = rate.exchange === "Hyperliquid" || rate.exchange === "Lighter"
+  const source = rate.exchange === "Kraken" && interval === "1w"
+    ? { sourceInterval: "1d" as const, aggregateWeekly: true }
+    : rate.exchange === "Hyperliquid" || rate.exchange === "Lighter"
     ? resolvePerpCandleSource(rate.exchange, interval, purpose)
     : { sourceInterval: interval, aggregateWeekly: false };
+  const provenance = createCandleSourceProvenance(rate.exchange, interval, source.sourceInterval, source.aggregateWeekly);
   const empty: SearchCandleResult = {
     candles: [],
     fundingRates: [],
     interval,
     exchange: rate.exchange,
     symbol: rate.displaySymbol ?? rate.symbol,
-    provenance: createCandleSourceProvenance(rate.exchange, interval, source.sourceInterval, source.aggregateWeekly),
+    provenance: rate.exchange === "Kraken" ? { ...provenance, quoteTurnover: "derived" } : provenance,
   };
 
   switch (rate.exchange) {
+    case "Kraken": {
+      if (!rate.rawSymbol) throw new TypeError("Kraken rawSymbol is required");
+      const dailyOrInterval = interval === "1w" ? "1d" : interval;
+      const rawCandles = await fetchKrakenCandles(rate.rawSymbol, dailyOrInterval, signal);
+      const candles = interval === "1w" ? aggregateDailyCandlesToWeekly(rawCandles) : rawCandles;
+      const history = candles.length ? await fetchKrakenFunding(rate.rawSymbol, Date.now(), signal) : [];
+      return { ...empty, candles, fundingRates: aggregateFundingRatesToCandles(history, candles, rate.fundingInterval) };
+    }
     case "Hyperliquid": {
       const hlSymbol = rate.rawSymbol ?? rate.symbol;
       const candles = await fetchHyperliquidCandles(hlSymbol, interval, signal, purpose);
@@ -1158,6 +1174,24 @@ export async function fetchSearchCandles(
       const cutoffTime = candles.length > 0 ? Math.min(...candles.map((candle) => candle.openTime)) : 0;
       const fundingHistory = candles.length > 0
         ? await fetchBinanceFundingHistory(rawSymbol, cutoffTime, signal)
+        : [];
+      const fundingRates = aggregateFundingRatesToCandles(fundingHistory, candles, rate.fundingInterval);
+      return { ...empty, candles, fundingRates };
+    }
+    case "Aster": {
+      if (!rate.rawSymbol) throw new TypeError("Aster rawSymbol is required");
+      const rawSymbol = rate.rawSymbol;
+      let candles: SearchCandlePoint[] = [];
+      try {
+        // The /api/aster fallback caps `limit` at 1000.
+        candles = await fetchAsterCandles(rawSymbol, toBinanceInterval(interval), 1000, signal);
+      } catch (error) {
+        if (isAbortLikeError(error) || signal?.aborted) return empty;
+        console.error("[SearchCandles] Aster fetch failed:", error);
+      }
+      const cutoffTime = candles.length > 0 ? Math.min(...candles.map((candle) => candle.openTime)) : 0;
+      const fundingHistory = candles.length > 0
+        ? await fetchBinanceFundingHistory(rawSymbol, cutoffTime, signal, asterFetch, "Aster")
         : [];
       const fundingRates = aggregateFundingRatesToCandles(fundingHistory, candles, rate.fundingInterval);
       return { ...empty, candles, fundingRates };

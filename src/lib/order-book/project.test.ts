@@ -58,6 +58,12 @@ const PERP: SearchExchangeRate = { exchange: "Gate.io", exchangeColor: "red", sy
   quoteVolume: 0, openInterest: 0, notionalValue: 0, fundingInterval: 28800, assetCategory: "Crypto" };
 
 describe("toBookTarget", () => {
+  test("projects Aster spot and perpetual native quotes", () => {
+    expect(toBookTarget({ kind: "spot", source: { ...SPOT, exchange: "Aster", rawSymbol: "BTCUSDT" } })).toMatchObject({ rawSymbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT" });
+    for (const quote of ["USDT", "USD1", "USDC", "U"]) {
+      expect(toBookTarget({ kind: "perp", source: { ...PERP, exchange: "Aster", symbol: "ANT", rawSymbol: `ANT${quote}` } })).toMatchObject({ baseAsset: "ANT", quoteAsset: quote });
+    }
+  });
   test("retains the native symbol and uses the existing kind-qualified market identity", () => {
     const spot: ArbitrageMarket = { kind: "spot", source: SPOT };
     const perp: ArbitrageMarket = { kind: "perp", source: PERP };
@@ -72,6 +78,7 @@ describe("toBookTarget", () => {
       ["Binance", "1000PEPEUSDT", "1000PEPE", "USDT"], ["OKX", "BTC-USDC-SWAP", "BTC", "USDC"],
       ["OKX", "BTC-USD-SWAP", "BTC", "USD"], ["OKX", "BTC-USD_UM_XPERP-310404", "BTC", "USD"],
       ["Bitget", "SKHYNIXUSDT", "SKHYNIX", "USDT"], ["Bybit", "BTCUSDT", "BTC", "USDT"],
+      ["Kraken", "PF_XBTUSD", "BTC", "USD"],
     ] as const) {
       expect(toBookTarget({ kind: "perp", source: { ...PERP, exchange, rawSymbol } })).toMatchObject({ exchange, rawSymbol, baseAsset: base, quoteAsset: quote });
     }
@@ -83,8 +90,8 @@ describe("toBookTarget", () => {
     }
   });
 
-  test("requires rawSymbol for Bitget and Bybit on both market kinds", () => {
-    for (const exchange of ["Bitget", "Bybit"] as const) {
+  test("requires rawSymbol for Bitget, Bybit and Kraken on both market kinds", () => {
+    for (const exchange of ["Bitget", "Bybit", "Kraken"] as const) {
       expect(toBookTarget({ kind: "perp", source: { ...PERP, exchange, rawSymbol: undefined } })).toBeNull();
       expect(toBookTarget({ kind: "perp", source: { ...PERP, exchange, rawSymbol: " " } })).toBeNull();
       expect(toBookTarget({ kind: "spot", source: { ...SPOT, exchange, rawSymbol: "" } })).toBeNull();

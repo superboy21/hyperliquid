@@ -37,6 +37,20 @@ describe("single-market analytics", () => {
       .toEqual({ mean: 5, count: 2, officialCount: 1, estimatedCount: 1 });
   });
 
+  test("respects supplied turnover provenance, including derived zero and unavailable values", () => {
+    const candles = [candle(0, 1, 5, 2, 0), candle(1, 2, 5, 2, 40), candle(2, 3, 5, 2)];
+    expect(singleMarketAnalytics(candles, undefined, { quoteTurnoverSource: "derived" }).quoteTurnover)
+      .toEqual({ mean: 20, count: 2, officialCount: 0, estimatedCount: 2 });
+    expect(singleMarketAnalytics(candles, undefined, { quoteTurnoverSource: "derived", estimateMissingQuoteTurnover: true }).quoteTurnover)
+      .toEqual({ mean: 50 / 3, count: 3, officialCount: 0, estimatedCount: 3 });
+    expect(singleMarketAnalytics(candles, undefined, { quoteTurnoverSource: "unavailable" }).quoteTurnover)
+      .toEqual({ mean: null, count: 0, officialCount: 0, estimatedCount: 0 });
+    expect(singleMarketAnalytics(candles, undefined, { quoteTurnoverSource: "unavailable", estimateMissingQuoteTurnover: true }).quoteTurnover)
+      .toEqual({ mean: 10, count: 3, officialCount: 0, estimatedCount: 3 });
+    expect(singleMarketAnalytics(candles, undefined, { quoteTurnoverSource: "official" }).quoteTurnover)
+      .toEqual({ mean: 20, count: 2, officialCount: 2, estimatedCount: 0 });
+  });
+
   test("omits invalid fields per metric and finds the latest valid close independent of array order", () => {
     const result = singleMarketAnalytics([
       candle(20, 30, "bad", 4, 40),

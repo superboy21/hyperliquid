@@ -23,15 +23,17 @@ describe("spot quote-notional VWAP", () => {
       Lighter: 100,
       Bitget: 100,
       Bybit: 100,
+      Kraken: 100,
+      Aster: 100,
     };
     expect(STANDARD_SPOT_IMPACT_DEPTH_LIMITS).toEqual({ ...standard, Bybit: 50 });
     expect(STANDARD_PERP_IMPACT_DEPTH_LIMITS).toEqual(standard);
     expect(PERP_IMPACT_DEPTH_LIMITS).toBe(STANDARD_PERP_IMPACT_DEPTH_LIMITS);
     expect(MAX_SPOT_IMPACT_DEPTH_LIMITS).toEqual({
-      Hyperliquid: 20, "Gate.io": 100, Binance: 5000, OKX: 5000, Lighter: 250, Bitget: 150, Bybit: 200,
+      Hyperliquid: 20, "Gate.io": 100, Binance: 5000, OKX: 5000, Lighter: 250, Bitget: 150, Bybit: 200, Kraken: 500, Aster: 1000,
     });
     expect(MAX_PERP_IMPACT_DEPTH_LIMITS).toEqual({
-      Hyperliquid: 20, "Gate.io": 100, Binance: 1000, OKX: 5000, Lighter: 250, Bitget: 1000, Bybit: 500,
+      Hyperliquid: 20, "Gate.io": 100, Binance: 1000, OKX: 5000, Lighter: 250, Bitget: 1000, Bybit: 500, Kraken: 500, Aster: 1000,
     });
   });
 
@@ -79,6 +81,14 @@ describe("spot quote-notional VWAP", () => {
     expect(book?.asks[1].price).toBe(102);
     expect(book && computeOrderBookImpactSpread(book, 100)).toBeCloseTo((1 / 100.5) * 100, 12);
     expect(normalizeSpotOrderBook("Bybit", { retCode: 0, result: { s: "BTCUSDT" } })).toBeNull();
+  });
+
+  test("uses real Kraken spot depth for Impact and rejects HTTP-200 errors", () => {
+    const result = { XXBTZUSD: { bids: [["99", "2", 2], ["100", "2", 2]], asks: [["102", "2", 2], ["101", "2", 2]] } };
+    const book = normalizeSpotOrderBook("Kraken", { error: [], result });
+    expect(book && computeOrderBookImpactSpread(book, 100)).toBeCloseTo(100 / 100.5, 12);
+    expect(normalizeSpotOrderBook("Kraken", { error: ["EService:Unavailable"], result })).toBeNull();
+    expect(normalizeSpotOrderBook("Kraken", { error: [], result: { ...result, XBTUSDT: result.XXBTZUSD } })).toBeNull();
   });
 
   test("sorts unsorted book copies best-to-worst without mutating caller input", () => {

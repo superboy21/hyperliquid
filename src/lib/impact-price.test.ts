@@ -12,6 +12,17 @@ afterEach(() => {
 });
 
 describe("computePremiumIndex", () => {
+  test("Aster fixed-budget detail uses native depth and index premium", async () => {
+    const urls: string[] = [];
+    spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      urls.push(String(input));
+      return Response.json({ bids: [["102", "20"]], asks: [["103", "20"]] });
+    });
+    const detail = await fetchImpactSpreadDetail("Aster", "ANTUSD1", undefined, 1000, "max");
+    expect(new URL(urls[0]).searchParams.get("limit")).toBe("1000");
+    expect(detail && typeof detail !== "string" ? computePremiumIndex(detail.bidPrice, detail.askPrice, 100) : null).toBeCloseTo(0.02);
+    expect(await fetchImpactSpreadDetail("Aster", "ANTUSD1", undefined, 1000, "max", undefined, "rpi")).toBeNull();
+  });
   test("computes the Binance-style premium index from impact bid/ask and index price", () => {
     // bid 102 / ask 101 / index 100 → [2 - 0] / 100 = 0.02
     expect(computePremiumIndex(102, 101, 100)).toBeCloseTo(0.02, 12);

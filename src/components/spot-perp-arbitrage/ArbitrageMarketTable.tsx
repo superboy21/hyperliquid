@@ -78,6 +78,8 @@ const EXCHANGE_DOT_COLORS: Record<string, string> = {
   OKX: "bg-emerald-400",
   Bitget: "bg-teal-400",
   Bybit: "bg-orange-400",
+  Kraken: "bg-violet-400",
+  Aster: "bg-rose-400",
 };
 
 function formatSignedPercent(value: number, digits = 2): string {
@@ -461,6 +463,13 @@ export default function ArbitrageMarketTable({
             const impact = impactResults.get(id);
             const waitingForSpread = spreadMode === "impact" ? impactLoading.has(id) : detailLoading.has(id);
             const showTickerBboWarning = spreadMode === "top" && row.market.kind === "spot" && row.topSpread !== null && row.topSpreadSource === "ticker-bbo";
+            const premiumSource = (row.exchange === "Kraken" || row.exchange === "Aster") && row.market.kind === "perp"
+              && row.premiumIndex !== null && Number.isFinite(row.premiumIndex)
+              && !premiumIndexLoading.has(id) && !premiumIndexErrors.has(id)
+              ? premiumIndexMode !== "adaptive" ? "盘口估算"
+                : row.exchange === "Kraken" ? "Kraken 官方溢价（WebSocket 快照）"
+                  : "Aster 官方溢价（premiumIndexKlines，未文档化接口）"
+              : undefined;
             return (
               <tr
                 key={id}
@@ -508,7 +517,7 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.indexPrice, formatPrice)}</td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.change24h, (value) => formatSignedPercent(value), row.change24h !== null && row.change24h > 0 ? "text-green-400" : row.change24h !== null && row.change24h < 0 ? "text-red-400" : "text-gray-400")}</td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.premium, (value) => formatSignedPercent(value * 100, 4), row.premium !== null && row.premium > 0 ? "text-green-400" : row.premium !== null && row.premium < 0 ? "text-red-400" : "text-gray-400")}</td>
-                <td className="px-2.5 py-2 text-right" title={premiumIndexErrors.has(id) ? "溢价指数加载失败" : undefined}>
+                <td className="px-2.5 py-2 text-right" title={premiumIndexErrors.has(id) ? "溢价指数加载失败" : premiumSource} aria-label={premiumSource && row.premiumIndex !== null ? `${formatSignedPercent(row.premiumIndex * 100, 4)}，${premiumSource}` : undefined}>
                   {premiumIndexLoading.has(id) ? (
                     <span className="inline-block h-3 w-3 animate-spin rounded-full border border-gray-600 border-b-indigo-400 motion-reduce:animate-none" />
                   ) : (

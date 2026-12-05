@@ -1,3 +1,5 @@
+import type { QuoteTurnoverSource } from "../candle-provenance";
+
 /** A numeric field as returned by the normalized perp and spot candle layers. */
 export type NumericField = number | string;
 
@@ -80,6 +82,8 @@ export interface SingleMarketAnalytics {
 export interface SingleMarketAnalyticsOptions {
   /** Estimate unavailable quote turnover as base volume × close. Defaults to false. */
   estimateMissingQuoteTurnover?: boolean;
+  /** Source of supplied quoteVolume; omitted preserves legacy official treatment. */
+  quoteTurnoverSource?: QuoteTurnoverSource;
 }
 
 export const ANALYTICS_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
@@ -277,10 +281,11 @@ export function singleMarketAnalytics(
       twapSamples.push({ value: close, weight: closeTime - openTime });
     }
 
-    const officialQuoteVolume = finiteNumber(candle.quoteVolume);
-    if (officialQuoteVolume !== null && officialQuoteVolume >= 0) {
-      quoteTurnovers.push(officialQuoteVolume);
-      officialCount += 1;
+    const quoteVolume = finiteNumber(candle.quoteVolume);
+    if (options.quoteTurnoverSource !== "unavailable" && quoteVolume !== null && quoteVolume >= 0) {
+      quoteTurnovers.push(quoteVolume);
+      if (options.quoteTurnoverSource === "derived") estimatedCount += 1;
+      else officialCount += 1;
     } else if (options.estimateMissingQuoteTurnover && volume !== null && volume >= 0 && close !== null) {
       const estimate = volume * close;
       if (Number.isFinite(estimate)) {

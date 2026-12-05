@@ -1,11 +1,11 @@
 # HyperTools - 跨交易所市场工具包
 
-一个面向加密市场交易者的跨交易所工具包，提供 Hyperliquid、Gate.io、Binance、OKX、Lighter、Bitget 和 Bybit 七家交易所的永续合约资金费率监控、永续搜索与 Spot/Perp 组合分析。
+一个面向加密市场交易者的跨交易所工具包，提供七家交易所的永续资金费率监控与九家交易所的 Spot/Perp 组合分析（搜索页额外支持 Kraken 与 Aster）。
 
 ## 功能特性
 
 - **七交易所资金费率监控**：追踪 Hyperliquid、Gate.io、Binance、OKX、Lighter、Bitget 和 Bybit 的永续合约资金费率
-- **Spot/Perp 组合分析**：统一搜索七家交易所的现货与永续市场，按选择顺序分析 Perp/Perp、Spot/Spot 或混合价差与比率；现货侧涵盖价格、成交额、波动率与盘口价差
+- **Spot/Perp 组合分析**：统一搜索八家交易所的现货与永续市场，按选择顺序分析 Perp/Perp、Spot/Spot 或混合价差与比率；现货侧涵盖价格、成交额、波动率与盘口价差
 - **科创50套利观察**：`/star50-arbitrage` 以 KSTR 估算净值为基准，对比 Bitget rKSTR 现货和五家交易所 KSTR 永续的折溢价
 - **A/B 合成盘口**：`/search` 的价差/比率组合图可一键「显示合成盘口」，左侧 A 腿、右侧 B 腿紧凑五档，中间按买入（买 A / 卖 B）与卖出（卖 A / 买 B）给出 USD 等名义段与累计 USDT；USD 计价按 1:1 等价，不做汇率换算
 - **Impact 策略推荐**：基于 Impact 执行价自动枚举跨市场买低卖高组合，展示数量可配置，支持套利空间、手续费、Spot 只能买与收敛天数即时筛选，并给出扣费后收益、美元收益、年化收益率，以及组合资金费率（可选 2 天/最新结算/预测/7 天/30 天均值）与成本（Impact 价差、最优买卖价差）列
@@ -202,8 +202,29 @@ HIP-3 市场由 API 动态发现，不设硬编码列表；当前启用的 dex �
 - Lighter
 - Bitget
 - Bybit
+- Kraken（仅 `/search`）
+- Aster（仅 `/search`）
 
-搜索首次加载七家交易所的基础市场列表；只有在输入搜索条件并产生结果后才渐进获取详情字段，K 线、历史资金费率及组合图表则在点击结果后按需加载。
+搜索首次加载九家交易所的基础市场列表；只有在输入搜索条件并产生结果后才渐进获取详情字段，K 线以及用于图表的资金费率历史按需加载。
+
+### Kraken 现货与永续
+
+在 `/search` 选择 **Kraken** 后搜索 `BTC` 等币种。现货支持 USD、USDT、USDC；查看 `BTC/USD` 时将现货报价筛选切到 **USD** 或 **全部**。永续仅纳入 Kraken 国际站的加密 USD 线性永续，不含普通交割合约与 TradFi 合约；`/funding` 不变。
+
+- 资金费率使用相对费率，区分下一小时预测和已结算周期；当前小时不计入已结算历史。
+- 「溢价指数 → 自适应」读取 Kraken 官方 WebSocket `ticker.premium` 快照；匹配到的 Kraken 永续共用一条短连接。固定美元预算仍使用 Kraken 盘口和指数价按统一公式估算，数据来源可在单元格悬停查看。
+- 永续 K 线的 USD 成交额按基础币成交量 × 收盘价估算；周线汇总每日估算额。现货仍按 Kraken 提供的 VWAP × 成交量计算。
+- Kraken 现货的分钟线最多回溯约 12 小时。REST 现货 ticker 不提供滚动 24 小时涨跌，表中留空。
+- 实时盘口支持 REST 与公开 WebSocket；不提供专用 RPI 盘口。
+
+### Aster 现货与永续
+
+在 `/search` 选择 **Aster** 后搜索币种或股票代码。永续取自 `fapi.asterdex.com` 的 `exchangeInfo`（仅 `PERPETUAL` 且 `TRADING`），保留真实报价币（USDT、USD1、USDC、U）；股票类合约同样展示，资产类别为「股票/指数」，标签带「股票」。现货取自 `sapi.asterdex.com`（USDT、USD1 等）；查看 USD1 现货时把现货报价筛选切到 **USD1** 或 **全部**。`/funding` 不变。
+
+- 资金费率周期按 `fundingInfo` 逐合约读取（1/2/4/8 小时混合），缺失按 8 小时。
+- 持仓量不在批量接口中，搜索命中后按合约逐个补齐（最多 80 个，6 并发）。
+- 「溢价指数 → 自适应」读取 `premiumIndexKlines` 最新一分钟 K 线 close。该接口未列入 Aster V3 官方文档，单元格悬停会注明；缺失时留空，不用盘口估算替代。固定美元预算仍用 Aster 盘口和指数价按统一公式估算。
+- 永续盘口支持 REST 与公开 WebSocket（`fstream.asterdex.com` 局部深度）；现货盘口仅 REST。均无 RPI 盘口。
 
 ### OKX CM 永续与 UM X 合约
 
@@ -222,7 +243,7 @@ OKX 市场范围由公共 API 实时发现，不设硬编码币种名单；上�
 
 ### Spot/Perp 组合分析
 
-`/search` 将七家交易所的 Spot 与 Perp 市场合并到同一查询和结果表中。页面支持来源单市场图表，以及按选择顺序生成的 Perp/Perp、Spot/Spot 和混合组合图；组合窗口以精确对齐后的较短历史为准，混合统计与图表共享同一可见范围。现货列表、K 线、订单簿与 Impact 深度继续由共享数据层提供（`/api/spot/[exchange]`、`src/lib/spot-*`、`src/components/spot-perp-arbitrage/SpotSearchCandlesChart.tsx`）。本功能用于观察与统计，不包含自动套利执行。
+`/search` 将八家交易所的 Spot 与 Perp 市场合并到同一查询和结果表中。页面支持来源单市场图表，以及按选择顺序生成的 Perp/Perp、Spot/Spot 和混合组合图；组合窗口以精确对齐后的较短历史为准，混合统计与图表共享同一可见范围。现货列表、K 线、订单簿与 Impact 深度继续由共享数据层提供（`/api/spot/[exchange]`、`src/lib/spot-*`、`src/components/spot-perp-arbitrage/SpotSearchCandlesChart.tsx`）。本功能用于观察与统计，不包含自动套利执行。
 
 ### Impact 策略推荐
 
@@ -285,7 +306,7 @@ VWAP 使用完整已收到深度（不受五档/五段显示限制），先按�
 
 ## API 集成
 
-项目对七家交易所统一采用浏览器 direct-first + 同源代理回退：浏览器先直连交易所公开 REST API，仅在网络/CORS/客户端超时、上游 HTTP 403/451 或最终 5xx 时回退一次到同源 Next.js 路由（`429` 只在直连侧按各交易所退避重试，绝不经代理绕过；普通 4xx、业务包络错误与用户取消不触发回退）。同源路由固定上游主机与白名单端点/参数，服务端可经 `PROXY_URL`（或 `HTTP(S)_PROXY`）出站：
+除 Kraken 永续外，行情 REST 请求采用浏览器 direct-first + 同源代理回退：浏览器先直连交易所公开 REST API，仅在网络/CORS/客户端超时、上游 HTTP 403/451 或最终 5xx 时回退一次到同源 Next.js 路由（`429` 只在直连侧按各交易所退避重试，绝不经代理绕过；普通 4xx、业务包络错误与用户取消不触发回退）。同源路由固定上游主机与白名单端点/参数，服务端可经 `PROXY_URL`（或 `HTTP(S)_PROXY`）出站：
 
 - Hyperliquid：浏览器直连 `POST https://api.hyperliquid.xyz/info`（`metaAndAssetCtxs`、`fundingHistory`、`candleSnapshot`、`l2Book`、`meta`），失败回退 `POST /api/hyperliquid`
 - Gate.io：浏览器直连 `https://api.gateio.ws/api/v4`，失败回退 `/api/gate/futures/usdt/*`（ticker/contracts 聚合 enrichment 在直连与代理两侧保持一致；批量最新结算按 50 个合约分片回退）
@@ -294,19 +315,21 @@ VWAP 使用完整已收到深度（不受五档/五段显示限制），先按�
 - Lighter：浏览器直连并经 300ms 全局限流，失败回退 `/api/lighter`
 - Bitget：浏览器直连 `https://api.bitget.com/api/v3/market/*`（单并发调度器、完整 `{code,msg,data}` 包络校验），失败回退 `/api/bitget`（含 `rpi-orderbook`，代理同样返回完整包络）
 - Bybit：浏览器直连 `https://api.bybit.com/v5/*`（2 并发调度、完整 `{retCode,result}` 包络校验），失败回退 `/api/bybit`
-- 现货：七家统一经 `spotFetch` 直连优先，失败回退严格门面 `/api/spot/[exchange]`
+- Kraken 永续：同源 `/api/kraken` 转发到 `futures.kraken.com`，避免上游 REST 的跨域限制
+- Aster 永续：浏览器直连 `https://fapi.asterdex.com/fapi/v1/*`，失败回退 `/api/aster`（白名单端点与参数）
+- 现货：九家统一经 `spotFetch` 直连优先，失败回退严格门面 `/api/spot/[exchange]`
 
 这些公开市场数据无需交易所认证；服务端代理用于处理 CORS/地区限制、参数白名单、超时和上游错误映射。项目不再包含任何 CCXT 运行时路径（路由、分支、开关与依赖均已移除）。
 
-非 Gate 同源代理统一错误映射：调用方取消返回 `499`，上游或代理超时返回 `504`，传输失败或上游成功响应无法解析时返回 `502`。代理请求按规范化请求键合并并发请求；只有成功解析且通过语义校验的 JSON 才可进入完成值缓存。元数据 TTL 为 5 分钟，热门批量实时列表仅做并发合并（TTL `0`）；订单簿、RPI、K 线/历史、按交易对实时数据、当前 ticker/funding 不做完成值缓存，交易所业务错误包络也不缓存。
+非 Gate 同源代理统一错误映射：调用方取消返回 `499`，上游或代理超时返回 `504`，传输失败或上游成功响应无法解析时返回 `502`。代理请求按规范化请求键合并并发请求；只有成功解析且通过语义校验的 JSON 才可进入完成值缓存。元数据 TTL 为 5 分钟，热门批量实时列表仅做并发合并（TTL `0`）；订单簿、RPI 和当前 ticker/funding 不做完成值缓存。Kraken 永续历史资金费率和 K 线分别短缓存 60 秒和 30 秒。
 
 ### 现货严格代理
 
-`/api/spot/[exchange]` 是 Hyperliquid、Gate.io、Binance、Lighter、OKX、Bitget 和 Bybit 七家交易所的严格现货门面，允许 `list`、`candles`、`book` 三类操作，以及仅 Bitget 可用的 `instrument` 元数据操作（用于核验 Reality instruments）和 `realityBook` 公共 V3 SPOT 订单簿操作；所有参数仍严格白名单校验，并校验交易所、交易对/市场 ID、周期、时间范围和请求上限后映射到固定上游主机。订单簿 REST 最大深度按交易所限制为 Hyperliquid 20、Gate.io 100、Binance 5000、Lighter 250、OKX 5000、Bitget 150；Hyperliquid 现货列表使用 `spotMetaAndAssetCtxs`，PURR 请求使用上游要求的 `PURR/USDC`，其余索引市场使用 `@index`。
+`/api/spot/[exchange]` 是九家交易所的严格现货门面，允许 `list`、`candles`、`book` 三类操作，另有 Bitget 和 Kraken 的 `instruments` 元数据操作，以及 Bitget 独有的 `realityBook` 公共 V3 SPOT 订单簿操作。参数按白名单校验并映射到固定上游主机。Kraken 现货 REST 深度上限为 500 档；Hyperliquid 现货列表使用 `spotMetaAndAssetCtxs`，PURR 请求使用上游要求的 `PURR/USDC`，其余索引市场使用 `@index`。
 
 ### RPI 盘口模式
 
-RPI（Retail Price Improvement）订单是改进散户成交价的特殊挂单，各交易所的普通 order book 均会剔除 RPI 订单。Impact 计算支持切换 `normal` / `rpi` 盘口模式：Binance（USDⓈ-M 合约 `rpiDepth`）、Gate.io、Bitget、Bybit、OKX 走各自专用 RPI 端点读取含 RPI 的盘口，Hyperliquid 与 Lighter 无 RPI 端点、始终使用普通盘口且不触发回退提示；RPI 端点失败时自动回退普通端点并提示用户。端点机制研究详见 `docs/rpi-mechanism-research-binance-bybit-gate.md`。
+RPI（Retail Price Improvement）订单是改进散户成交价的特殊挂单，各交易所的普通 order book 均会剔除 RPI 订单。Impact 计算支持切换 `normal` / `rpi` 盘口模式：Binance（USDⓈ-M 合约 `rpiDepth`）、Gate.io、Bitget、Bybit、OKX 走各自专用 RPI 端点读取含 RPI 的盘口，Hyperliquid、Lighter、Kraken 与 Aster 无 RPI 端点，Impact 直接使用普通盘口；RPI 端点失败时自动回退普通端点并提示用户。端点机制研究详见 `docs/rpi-mechanism-research-binance-bybit-gate.md`。
 
 ### Bitget Reality rToken 现货
 

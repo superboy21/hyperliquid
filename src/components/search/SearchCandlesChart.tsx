@@ -56,6 +56,8 @@ const EXCHANGE_COLORS: Record<string, string> = {
                             // and CSS keyword "orange" would produce an
                             // invalid color that crashes zrender's
                             // CanvasGradient.addColorStop (page-level crash).
+  Kraken: "#8B5CF6",        // violet-500
+  Aster: "#F43F5E",         // rose-500
 };
 
 /**

@@ -2,7 +2,7 @@ import { marketId, type ArbitrageMarket } from "../spot-perp-arbitrage/model";
 import { isUsdQuote } from "./quote";
 import type { BookTarget, NormalizedOrderBook, ProjectedBook, ProjectedBookLevel, SpotExchangeName } from "./types";
 
-const EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit"];
+const EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 /**
  * Known USD-pegged quote names for *contiguous* symbols only. Longest first so
  * `BTCFDUSD` splits on FDUSD instead of on the trailing USD.
@@ -37,7 +37,7 @@ function pairAssets(value: string): [string, string] | null {
 function fallbackPerpSymbol(exchange: SpotExchangeName, symbol: string): string | null {
   if (!present(symbol)) return null;
   if (exchange === "Hyperliquid" || exchange === "Lighter") return symbol;
-  if (exchange === "Bitget" || exchange === "Bybit") return null;
+  if (exchange === "Bitget" || exchange === "Bybit" || exchange === "Kraken") return null;
   const assets = pairAssets(symbol) ?? [symbol, "USDT"];
   if (exchange === "Gate.io") return `${assets[0]}_${assets[1]}`;
   if (exchange === "OKX") return `${assets[0]}-${assets[1]}-SWAP`;
@@ -53,7 +53,7 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
   const validMarketId = typeof numericId === "number" && Number.isSafeInteger(numericId) && numericId >= 0;
   if (exchange === "Lighter" && !validMarketId) return null;
   let rawSymbol = present(source.rawSymbol) ? source.rawSymbol : null;
-  if ((exchange === "Bitget" || exchange === "Bybit") && rawSymbol === null) return null;
+  if ((exchange === "Bitget" || exchange === "Bybit" || exchange === "Kraken") && rawSymbol === null) return null;
 
   let assets: [string, string] | null;
   if (market.kind === "spot") {
@@ -62,7 +62,7 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
     assets = [spot.baseAsset, spot.quoteAsset];
     if (rawSymbol === null) {
       if (exchange === "Gate.io") rawSymbol = `${assets[0]}_${assets[1]}`;
-      else if (exchange === "Binance") rawSymbol = `${assets[0]}${assets[1]}`;
+      else if (exchange === "Binance" || exchange === "Aster") rawSymbol = `${assets[0]}${assets[1]}`;
       else if (exchange === "OKX") rawSymbol = `${assets[0]}-${assets[1]}`;
       else if (exchange === "Lighter") rawSymbol = assets[0];
       else return null; // Hyperliquid spot @index cannot be recovered from a display pair.
@@ -77,8 +77,12 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
     } else if (exchange === "Lighter") {
       assets = pairAssets(rawSymbol) ?? (present(perp.symbol) && !/^Market \d+$/i.test(perp.symbol)
         ? [perp.symbol, "USDC"] : null);
+    } else if (exchange === "Kraken") {
+      assets = /^PF_[A-Z0-9]+USD$/.test(rawSymbol) ? [perp.symbol, "USD"] : null;
     } else if (exchange === "OKX" && /^[A-Z0-9]+-USD_UM_XPERP-\d{6}$/.test(rawSymbol)) {
       assets = [rawSymbol.split("-")[0], "USD"];
+    } else if (exchange === "Aster" && rawSymbol.toUpperCase() === `${perp.symbol.toUpperCase()}U`) {
+      assets = [rawSymbol.slice(0, -1), rawSymbol.slice(-1)];
     } else assets = pairAssets(rawSymbol);
   }
   if (rawSymbol === null || assets === null || !present(assets[0]) || !present(assets[1])) return null;

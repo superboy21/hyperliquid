@@ -59,6 +59,13 @@ function connect(t: BookTarget, mode: "normal" | "rpi" = "normal") {
 }
 
 describe("CEX WS adapters", () => {
+  test("Aster futures consumes combined partial-depth snapshots", async () => {
+    const c = connect(target("Aster", "perp")); await Promise.resolve(); c.socket.open();
+    expect(c.url).toBe("wss://fstream.asterdex.com/stream?streams=btcusdt@depth20@100ms");
+    c.socket.message({ stream: "btcusdt@depth20@100ms", data: { e: "depthUpdate", s: "BTCUSDT", E: 124, b: [["100", "2"]], a: [["101", "3"]] } });
+    expect(c.frames[0].book.asks[0]).toEqual({ price: 101, quantity: 3 });
+    c.close();
+  });
   test("Binance spot normal consumes only actual snapshot payload", async () => {
     const c = connect(target("Binance")); await Promise.resolve(); c.socket.open();
     c.socket.message({ result: null, id: 1 });

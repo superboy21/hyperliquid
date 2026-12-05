@@ -61,6 +61,7 @@ async function fetchSpotBook(
   now: Date | number = new Date(),
 ): Promise<NormalizedOrderBook | null> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  if (row.exchange === "Aster" && bookMode === "rpi") return null;
   const rawDepth = resolveSpotImpactDepth(row.exchange, mode);
   const realityWeekend = isBitgetRealityWeekend(row, now);
   const depth = bookMode === "rpi" && !realityWeekend ? clampRpiDepth(row.exchange, "spot", rawDepth) : rawDepth;

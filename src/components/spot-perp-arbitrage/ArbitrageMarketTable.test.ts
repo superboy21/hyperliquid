@@ -6,13 +6,79 @@ import ArbitrageMarketTable from "./ArbitrageMarketTable";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import { asPerpMarket, asSpotMarket, toTableRow, type ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 
-function perp(exchange: "Binance" | "Lighter", fundingInterval: number, fundingRate: number) {
+function perp(exchange: "Binance" | "Lighter" | "Kraken" | "Aster", fundingInterval: number, fundingRate: number) {
   return asPerpMarket({
     exchange, exchangeColor: "yellow", symbol: "BTC", fundingRate, predictedFundingRate: fundingRate, markPrice: 1,
     indexPrice: 1, lastPrice: 1, change24h: 0, quoteVolume: 0, openInterest: 0,
     notionalValue: 0, fundingInterval, assetCategory: "Crypto",
   });
 }
+
+describe("Kraken premium index provenance", () => {
+  function renderPremium(
+    row: ArbitrageTableRow,
+    mode: "adaptive" | "manual" = "adaptive",
+    errors = new Set<string>(),
+    loading = new Set<string>(),
+  ) {
+    return renderToStaticMarkup(createElement(ArbitrageMarketTable, {
+      rows: [row], selectedLeg1Id: null, selectedLeg2Id: null, comboMode: false,
+      detailLoading: new Set<string>(), detailErrors: new Set<string>(),
+      impactLoading: new Set<string>(), impactErrors: new Set<string>(), impactResults: new Map(),
+      spreadMode: "top", onSpreadModeChange: () => {},
+      impactNotional: 1000, impactNotionalPresets: [1000], customNotional: "",
+      editingCustomNotional: false, onPresetChange: () => {}, onCustomNotionalChange: () => {},
+      onApplyCustomNotional: () => {}, premiumIndexNotional: 5000,
+      premiumIndexNotionalPresets: [5000], premiumIndexCustomNotional: "",
+      editingPremiumIndexCustom: false, onPremiumIndexPresetChange: () => {},
+      onPremiumIndexCustomNotionalChange: () => {}, onApplyPremiumIndexCustomNotional: () => {},
+      premiumIndexMode: mode, onPremiumIndexModeChange: () => {},
+      premiumIndexLoading: loading, premiumIndexErrors: errors,
+      strategyOpen: false, onStrategyToggle: () => {}, strategyExcludedMarketIds: new Set<string>(),
+      onStrategyMarketToggle: () => {}, onStrategySelectAll: () => {}, onStrategyDeselectAll: () => {},
+      onSelect: () => {},
+    }));
+  }
+
+  test("labels decimal official values and zero without changing percentage formatting", () => {
+    const row = toTableRow(perp("Kraken", 3600, 0));
+    const positive = renderPremium({ ...row, premiumIndex: 0.001234 });
+    expect(positive).toContain('title="Kraken 官方溢价（WebSocket 快照）"');
+    expect(positive).toContain('aria-label="+0.1234%，Kraken 官方溢价（WebSocket 快照）"');
+    expect(renderPremium({ ...row, premiumIndex: 0 })).toContain('aria-label="+0.0000%，Kraken 官方溢价（WebSocket 快照）"');
+  });
+
+  test("does not attribute missing, loading or errored values to the official source", () => {
+    const row = toTableRow(perp("Kraken", 3600, 0));
+    const missing = renderPremium({ ...row, premiumIndex: null });
+    expect(missing).not.toContain("Kraken 官方溢价");
+    const error = renderPremium({ ...row, premiumIndex: null }, "adaptive", new Set([String(row.id)]));
+    expect(error).toContain('title="溢价指数加载失败"');
+    expect(error).not.toContain("Kraken 官方溢价");
+    expect(renderPremium({ ...row, premiumIndex: 0.001 }, "adaptive", new Set(), new Set([String(row.id)])))
+      .not.toContain("Kraken 官方溢价");
+  });
+
+  test("distinguishes manual estimates and leaves other exchanges unchanged", () => {
+    const kraken = { ...toTableRow(perp("Kraken", 3600, 0)), premiumIndex: 0.001 };
+    const manual = renderPremium(kraken, "manual");
+    expect(manual).toContain('title="盘口估算"');
+    expect(manual).toContain('aria-label="+0.1000%，盘口估算"');
+    expect(manual).not.toContain("Kraken 官方溢价");
+    const binance = renderPremium({ ...toTableRow(perp("Binance", 3600, 0)), premiumIndex: 0.001 });
+    expect(binance).not.toContain("Kraken 官方溢价");
+    expect(binance).not.toContain("盘口估算");
+  });
+
+  test("discloses Aster's undocumented premium kline source and manual estimates", () => {
+    const aster = { ...toTableRow(perp("Aster", 14_400, 0)), premiumIndex: 0 };
+    expect(renderPremium(aster)).toContain('aria-label="+0.0000%，Aster 官方溢价（premiumIndexKlines，未文档化接口）"');
+    const manual = renderPremium({ ...aster, premiumIndex: -0.0005 }, "manual");
+    expect(manual).toContain('title="盘口估算"');
+    expect(manual).not.toContain("Aster 官方溢价");
+    expect(renderPremium({ ...aster, premiumIndex: null })).not.toContain("Aster 官方溢价");
+  });
+});
 
 describe("Arbitrage funding sort values", () => {
   test("uses annualized values so mixed intervals sort by the displayed metric", () => {
@@ -108,8 +174,8 @@ describe("Arbitrage market table impact prices", () => {
 
   test("shows formatted ask after buy spread and bid after sell spread", () => {
     const row = toTableRow(asSpotMarket({
-      exchange: "Binance", exchangeColor: "yellow", pair: "BTC/USDT", baseAsset: "BTC", quoteAsset: "USDT",
-      rawSymbol: "BTCUSDT", marketKey: "BTC/USDT", midPrice: 1234.5, change24h: 0,
+      exchange: "Kraken", exchangeColor: "violet", pair: "BTC/USD", baseAsset: "BTC", quoteAsset: "USD",
+      rawSymbol: "XBTUSD", marketKey: "XBTUSD", midPrice: 1234.5, change24h: 0,
       quoteVolume: 0, baseVolume: 0, fetchedAt: 1,
     }), { impactSpread: 2.2222 });
     const impact: ImpactSpreadDetailResult = {
@@ -161,6 +227,9 @@ describe("Arbitrage market table impact prices", () => {
       onSelect: () => {},
     }));
 
+    expect(markup).toContain("Kraken");
+    expect(markup).toContain("BTC/USD");
+    expect(markup).toContain("bg-violet-400");
     expect(markup).toContain("买入 +1.2345% · 执行价 1234.57");
     expect(markup).toContain("卖出 -0.9876% · 执行价 1234.12");
     expect(markup).not.toContain("买入 +1.2345% · 执行价 1234.12");
@@ -257,7 +326,7 @@ describe("Arbitrage market table impact prices", () => {
     expect(strategyMarkup.indexOf("策略参与")).toBeLessThan(strategyMarkup.indexOf("交易所"));
     expect(strategyMarkup).toContain('aria-label="策略全选"');
     expect(strategyMarkup).toContain('aria-label="策略全不选"');
-    expect(strategyMarkup).toContain('aria-label="取消策略：Binance BTC/USDT"');
+    expect(strategyMarkup).toContain('aria-label="取消策略：Kraken BTC/USD"');
     expect(strategyMarkup).toContain('aria-label="加入策略：OKX EXCLUDED/USDT"');
     expect(strategyMarkup.match(/type="checkbox"/g)?.length).toBe(2);
     expect(strategyMarkup.match(/type="checkbox"[^>]*checked=""/g)?.length).toBe(1);

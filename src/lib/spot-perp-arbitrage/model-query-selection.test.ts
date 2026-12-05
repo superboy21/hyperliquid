@@ -229,6 +229,28 @@ describe("strict query grammar and matching", () => {
     ]);
     expect(searchArbitrageMarkets(markets, "btc", DEFAULT_SPOT_QUOTE_FILTER, "spot").markets.map(marketId)).toEqual([marketId(bybitSpot)]);
   });
+
+  test("Kraken native spot quotes and perp stay independently searchable and selectable", () => {
+    const usd = asSpotMarket(spot({ exchange: "Kraken", exchangeColor: "violet", pair: "BTC/USD", quoteAsset: "USD", rawSymbol: "XBTUSD", marketKey: "XBTUSD" }));
+    const usdt = asSpotMarket(spot({ exchange: "Kraken", exchangeColor: "violet", pair: "BTC/USDT", quoteAsset: "USDT", rawSymbol: "XBTUSDT", marketKey: "XBTUSDT" }));
+    const usdc = asSpotMarket(spot({ exchange: "Kraken", exchangeColor: "violet", pair: "BTC/USDC", quoteAsset: "USDC", rawSymbol: "XBTUSDC", marketKey: "XBTUSDC" }));
+    const future = asPerpMarket(perp({ exchange: "Kraken", exchangeColor: "violet", symbol: "BTC", rawSymbol: "PF_XBTUSD" }));
+    const other = asSpotMarket(spot());
+    const markets = [usd, usdt, usdc, future, other];
+    const selected = new Set<"Kraken">(["Kraken"]);
+
+    expect(markets.slice(0, 4).map(marketId)).toEqual([
+      "spot:Kraken:XBTUSD", "spot:Kraken:XBTUSDT", "spot:Kraken:XBTUSDC", "perp:Kraken:PF_XBTUSD",
+    ]);
+    expect(searchArbitrageMarkets(markets, "btc", "all", "all", selected).markets).toEqual([usd, usdt, usdc, future]);
+    expect(searchArbitrageMarkets(markets, "btc", "USD", "all", selected).markets).toEqual([usd, future]);
+    expect(searchArbitrageMarkets(markets, "btc", "USDC", "spot", selected).markets).toEqual([usdc]);
+    expect(searchArbitrageMarkets(markets, "btc", DEFAULT_SPOT_QUOTE_FILTER, "all", selected).markets).toEqual([usdt, future]);
+    expect(searchArbitrageMarkets(markets, "pf_xbtusd", "all").markets).toEqual([future]);
+    expect(toTableRow(usd).pair).toBe("BTC/USD");
+    const one = transitionSelection(EMPTY_SELECTION, { type: "click", market: usd, combo: true });
+    expect(transitionSelection(one, { type: "click", market: future, combo: true })).toEqual({ leg1: usd, leg2: future });
+  });
 });
 
 describe("ordered selection transition", () => {
