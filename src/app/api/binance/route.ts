@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createInflightJsonCache } from "@/lib/utils/inflight-json-cache";
 import { proxyFetch } from "@/lib/utils/proxy";
 import { proxyFailureResponse, retryAfterHeaders } from "@/lib/utils/proxy-error";
+import { isBinanceCoinmPerpSymbol } from "@/lib/binance-coinm-symbol";
 
 const BINANCE_API_BASE = "https://fapi.binance.com";
 const BINANCE_TIMEOUT_MS = 10_000;
@@ -129,7 +130,8 @@ export async function GET(request: NextRequest) {
   }
 
   const symbol = params.get("symbol");
-  if (symbol !== null && !SYMBOL_RE.test(symbol)) return badRequest("Invalid symbol");
+  if (symbol !== null && !SYMBOL_RE.test(symbol)
+    && !(endpoint === "rpiDepth" && symbol.length <= 40 && /^[A-Z0-9_]+$/.test(symbol) && isBinanceCoinmPerpSymbol(symbol))) return badRequest("Invalid symbol");
 
   const interval = params.get("interval");
   if (interval !== null && !INTERVALS.has(interval)) return badRequest("Invalid interval");

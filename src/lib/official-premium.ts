@@ -17,6 +17,8 @@
 
 import type { SearchExchangeRate } from "./search";
 import { binanceFetch } from "./adapters/binance";
+import { binanceCoinmFetch } from "./adapters/binance-coinm";
+import { isBinanceCoinmPerpSymbol } from "./binance-coinm-symbol";
 import { fetchAsterPremium } from "./adapters/aster";
 import { requestBitget } from "./adapters/bitget";
 import { fetchNativeFundingSnapshot } from "./adapters/okx";
@@ -107,7 +109,8 @@ async function fetchLighterOfficialPremium(
 // ==================== 单所 premium 获取 ====================
 
 async function fetchBinancePremium(rawSymbol: string, signal?: AbortSignal): Promise<number | null> {
-  const response = await binanceFetch(
+  const fetcher = isBinanceCoinmPerpSymbol(rawSymbol) ? binanceCoinmFetch : binanceFetch;
+  const response = await fetcher(
     "premiumIndexKlines",
     `symbol=${encodeURIComponent(rawSymbol)}&interval=1m&limit=1`,
     { signal },

@@ -33,6 +33,12 @@ import {
   mapDetailToMetrics as mapBinanceDetailToMetrics,
 } from "@/lib/adapters/binance";
 import {
+  fetchBinanceCoinmCanonicalDetail,
+  fetchBinanceCoinmCanonicalRates,
+  fetchBinanceCoinmOpenInterest,
+} from "./adapters/binance-coinm";
+import { isBinanceCoinmPerpSymbol } from "./binance-coinm-symbol";
+import {
   fetchGateCanonicalDetail,
   fetchGateSearchRates,
 } from "@/lib/adapters/gate";
@@ -63,6 +69,7 @@ export interface SearchExchangeRate {
   /** Contract label for display/search; `symbol` remains the underlying. */
   displaySymbol?: string;
   rawSymbol?: string;
+  contractSizeUsd?: number;
   marketId?: number;
   fundingRate: number;
   predictedFundingRate?: number | null;
@@ -473,22 +480,69 @@ async function fetchGateioRates(signal?: AbortSignal): Promise<SearchExchangeRat
 
 // ==================== Binance Rates ====================
 
-async function fetchBinanceRates(signal?: AbortSignal): Promise<SearchExchangeRate[]> {
+export function mapBinanceCoinmSearchRate(row: CanonicalFundingRateRow & { contractSizeUsd: number }): SearchExchangeRate {
+  return {
+    exchange: "Binance", exchangeColor: "yellow", symbol: row.symbol,
+    displaySymbol: `${row.symbol}USD CM 永续`, rawSymbol: row.rawSymbol, contractSizeUsd: row.contractSizeUsd,
+    fundingRate: row.fundingRate, predictedFundingRate: row.predictedFundingRate ?? null,
+    markPrice: row.markPrice, indexPrice: row.indexPrice ?? null, lastPrice: row.lastPrice,
+    change24h: row.change24h, quoteVolume: row.quoteVolume, openInterest: row.openInterest,
+    notionalValue: row.notionalValue, oiLoaded: row.oiLoaded, fundingInterval: row.fundingIntervalSeconds,
+    assetCategory: row.assetCategory, bestBid: row.bestBid ?? undefined, bestAsk: row.bestAsk ?? undefined,
+  };
+}
+
+export async function fetchBinanceRates(
+  signal?: AbortSignal,
+  fetchLinear = fetchBinanceSearchRates,
+  fetchInverse = fetchBinanceCoinmCanonicalRates,
+): Promise<SearchExchangeRate[]> {
   throwIfAborted(signal);
-  return fetchBinanceSearchRates();
+  const [linear, inverse] = await Promise.allSettled([fetchLinear(), fetchInverse(signal)]);
+  throwIfAborted(signal);
+  if (linear.status === "rejected" && inverse.status === "rejected") {
+    throw new AggregateError([linear.reason, inverse.reason], "Binance USD-M and COIN-M market lists failed");
+  }
+  if (linear.status === "rejected") console.warn("[Search] Binance USD-M market list failed:", linear.reason);
+  if (inverse.status === "rejected") console.warn("[Search] Binance COIN-M market list failed:", inverse.reason);
+  return [
+    ...(linear.status === "fulfilled" ? linear.value : []),
+    ...(inverse.status === "fulfilled" ? inverse.value.map(mapBinanceCoinmSearchRate) : []),
+  ];
 }
 
 export async function hydrateSearchBinanceOpenInterest(
   rates: SearchExchangeRate[],
   signal?: AbortSignal,
+  fetchLinear = hydrateBinanceOpenInterest,
+  fetchInverse = fetchBinanceCoinmOpenInterest,
 ): Promise<Map<string, { openInterest: number; notionalValue: number }>> {
-  const binanceRates = rates.filter((rate) => rate.exchange === "Binance");
-  if (binanceRates.length === 0) {
-    return new Map();
+  const linearSymbols = new Set<string>();
+  const inverseTargets = new Map<string, SearchExchangeRate>();
+  for (const rate of rates) {
+    if (rate.exchange !== "Binance") continue;
+    if (isBinanceCoinmPerpSymbol(rate.rawSymbol)) inverseTargets.set(rate.rawSymbol, rate);
+    else linearSymbols.add(rate.symbol);
   }
-
-const symbols = binanceRates.map((rate) => rate.symbol);
-  return hydrateBinanceOpenInterest(symbols, signal);
+  const inverse = new Map<string, { openInterest: number; notionalValue: number }>();
+  const queue = inverseTargets.entries();
+  async function loadInverse() {
+    for (const [id, rate] of queue) {
+      throwIfAborted(signal);
+      if (!rate.contractSizeUsd) continue;
+      try {
+        inverse.set(id, await fetchInverse(id, rate.contractSizeUsd, rate.markPrice, signal));
+      } catch {
+        throwIfAborted(signal);
+      }
+    }
+  }
+  const [linear] = await Promise.all([
+    linearSymbols.size ? fetchLinear([...linearSymbols], signal) : Promise.resolve(new Map()),
+    ...Array.from({ length: Math.min(2, inverseTargets.size) }, loadInverse),
+  ]);
+  throwIfAborted(signal);
+  return new Map([...linear, ...inverse]);
 }
 
 /** Aster OI is per-contract (BTCUSDT and BTCUSDC share a base), so key by rawSymbol. */
@@ -734,7 +788,7 @@ export async function fetchDetailForSymbol(
     case "Gate.io":
       return fetchGateioDetail(rate.symbol, rate.fundingInterval, rate.bestBid, rate.bestAsk, signal);
     case "Binance":
-      return fetchBinanceDetail(rate.symbol, rate.fundingInterval, rate.bestBid, rate.bestAsk, signal);
+      return fetchBinanceDetail(rate, signal);
     case "OKX":
       return fetchOkxDetail(rate.rawSymbol ?? `${rate.symbol}-USDT-SWAP`, rate.fundingInterval, rate.bestBid, rate.bestAsk, signal);
     case "Bitget":
@@ -950,21 +1004,20 @@ async function fetchGateioDetail(
 // ==================== Binance Detail ====================
 
 async function fetchBinanceDetail(
-  symbol: string,
-  fundingIntervalSeconds: number,
-  bestBid?: number,
-  bestAsk?: number,
+  rate: SearchExchangeRate,
   signal?: AbortSignal,
 ): Promise<DetailResult> {
   const nowMs = Date.now();
-  const detail = mapBinanceDetailToMetrics(await fetchBinanceCanonicalDetail(symbol, "1d", signal));
+  const detail = mapBinanceDetailToMetrics(await (isBinanceCoinmPerpSymbol(rate.rawSymbol)
+    ? fetchBinanceCoinmCanonicalDetail(rate.rawSymbol, "1d", signal, rate.contractSizeUsd)
+    : fetchBinanceCanonicalDetail(rate.symbol, "1d", signal)));
   const candles = detail.candles.map((item) => ({ close: item.close }));
   const fundingHistory = detail.fundingHistory.map((item) => ({
     time: item.timestamp,
     fundingRate: String(item.fundingRate),
   }));
   const historicalVolatility = calculateSearchHistoricalVolatility(candles);
-  const { avg2d, avg7d, avg30d } = computeAvgFundingRates(fundingHistory, fundingIntervalSeconds, nowMs, {
+  const { avg2d, avg7d, avg30d } = computeAvgFundingRates(fundingHistory, rate.fundingInterval, nowMs, {
     requireWindowCoverage: true,
   });
 
@@ -972,7 +1025,7 @@ async function fetchBinanceDetail(
     lastSettlementRate: Number.isFinite(detail.lastSettlementRate) ? detail.lastSettlementRate : null,
     avgFundingRate2d: avg2d,
     historicalVolatility,
-    bidAskSpread: computeBidAskSpread(bestBid, bestAsk),
+    bidAskSpread: computeBidAskSpread(rate.bestBid, rate.bestAsk),
     avgFundingRate7d: avg7d,
     avgFundingRate30d: avg30d,
   };

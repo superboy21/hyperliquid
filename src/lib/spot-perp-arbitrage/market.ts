@@ -1,4 +1,5 @@
 import type { SearchExchangeRate } from "../search";
+import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
 import type { ArbitrageMarket } from "./model";
 
 export const SPOT_QUOTE_FILTERS = ["USDT", "USDC", "U", "USD1", "USD", "all"] as const;
@@ -71,7 +72,8 @@ export function applyBinanceOpenInterestHydration(
     if (market.kind !== "perp" || market.source.exchange !== "Binance" || market.source.oiLoaded) {
       return market;
     }
-    const hydrated = hydration.get(market.source.symbol);
+    const key = isBinanceCoinmPerpSymbol(market.source.rawSymbol) ? market.source.rawSymbol : market.source.symbol;
+    const hydrated = hydration.get(key);
     if (!hydrated) return market;
     changed = true;
     return {

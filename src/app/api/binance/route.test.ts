@@ -56,6 +56,21 @@ describe("Binance fixed endpoint proxy", () => {
     ]);
   });
 
+  test("accepts only exact CM perpetual symbols on RPI depth", async () => {
+    calls.length = 0;
+    expect((await GET(request("endpoint=rpiDepth&symbol=BTCUSD_PERP&limit=1000"))).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].toString()).toBe("https://fapi.binance.com/fapi/v1/rpiDepth?symbol=BTCUSD_PERP&limit=1000");
+    for (const query of [
+      "endpoint=rpiDepth&symbol=BTCUSD_251226&limit=1000",
+      "endpoint=rpiDepth&symbol=BTCUSD_PERP_EXTRA&limit=1000",
+      "endpoint=depth&symbol=BTCUSD_PERP&limit=100",
+      "endpoint=premiumIndex&symbol=BTCUSD_PERP",
+      "endpoint=priceIndex&symbol=BTCUSD_PERP",
+    ]) expect((await GET(request(query))).status).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+
   test("rejects unknown, repeated, and injected endpoints before upstream I/O", async () => {
     calls.length = 0;
     for (const query of [

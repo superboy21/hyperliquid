@@ -1,6 +1,6 @@
 import { BookError } from "../types";
 import type { BookErrorCode, BookFrame, BookSocket, BookTarget, BookWsOptions } from "../types";
-import { baseQuantity, getBookQuantityMultiplier, getBookQuantityUnit, type QuantityUnit } from "../metadata";
+import { baseQuantity, getBookQuantityMultiplier, getBookQuantityUnit, isBinanceCoinmPerp, type QuantityUnit } from "../metadata";
 import { fetchOrderBookRest } from "../rest";
 
 type Side = "bids" | "asks";
@@ -30,6 +30,10 @@ function config(target: BookTarget, mode: "normal" | "rpi") {
       return { url: `wss://fstream.asterdex.com/stream?streams=${symbol.toLowerCase()}@depth20@100ms`, route: `${symbol.toLowerCase()}@depth20@100ms`, venue: "binance" as const };
     case "Binance":
       if (mode === "rpi" && target.kind === "spot") throw fail("unsupported", "Binance spot RPI WS 不受支持");
+      if (target.kind === "perp" && isBinanceCoinmPerp(symbol)) {
+        if (mode === "rpi") return { url: `wss://fstream.binance.com/public/ws/${symbol.toLowerCase()}@rpiDepth@500ms`, route: `${symbol.toLowerCase()}@rpiDepth@500ms`, venue: "binance" as const };
+        return { url: `wss://dstream.binance.com/ws/${symbol.toLowerCase()}@depth5@100ms`, route: `${symbol.toLowerCase()}@depth5@100ms`, venue: "binance" as const };
+      }
       if (mode === "rpi") return { url: `wss://fstream.binance.com/ws/${symbol.toLowerCase()}@rpiDepth@500ms`, route: `${symbol.toLowerCase()}@rpiDepth@500ms`, venue: "binance" as const };
       if (target.kind === "spot") return { url: `wss://stream.binance.com:9443/ws/${symbol.toLowerCase()}@depth5@100ms`, route: `${symbol.toLowerCase()}@depth5@100ms`, venue: "binance" as const };
       return { url: `wss://fstream.binance.com/public/ws/${symbol.toLowerCase()}@depth5@100ms`, route: `${symbol.toLowerCase()}@depth5@100ms`, venue: "binance" as const };
@@ -188,7 +192,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
       const cfg = config(target, mode);
       route = cfg.route;
       venue = cfg.venue;
-      if (target.exchange === "OKX" && target.kind === "perp") {
+      if (target.kind === "perp" && (target.exchange === "OKX" || (target.exchange === "Binance" && isBinanceCoinmPerp(target.rawSymbol)))) {
         try { unit = dependencies.getMultiplier ? { factor: await dependencies.getMultiplier(target, controller.signal), inverse: false } : await getBookQuantityUnit(target, controller.signal); }
         catch (error) {
           if (error instanceof BookError) throw error;

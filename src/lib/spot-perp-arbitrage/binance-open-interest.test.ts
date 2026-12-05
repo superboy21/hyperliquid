@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { binanceFetch } from "../adapters/binance";
-import type { SearchExchangeRate } from "../search";
+import { hydrateSearchBinanceOpenInterest, type SearchExchangeRate } from "../search";
 import type { SpotMarketRow } from "../spot-search";
 import {
   applyBinanceOpenInterestHydration,
@@ -84,6 +84,29 @@ describe("Binance open-interest hydration helpers", () => {
     expect(applyBinanceOpenInterestHydration(universe, new Map([
       ["ETH", { openInterest: 1, notionalValue: 100 }],
     ]))).toBe(universe);
+  });
+
+  test("COIN-M and USD-M sharing the same base hydrate from distinct endpoints and keys", async () => {
+    const linear = asPerpMarket(perp());
+    const inverse = asPerpMarket(perp({ rawSymbol: "BTCUSD_PERP", contractSizeUsd: 100, markPrice: 50_000 }));
+    const hydration = await hydrateSearchBinanceOpenInterest(
+      [linear.source, inverse.source, inverse.source],
+      undefined,
+      async (symbols) => {
+        expect(symbols).toEqual(["BTC"]);
+        return new Map([["BTC", { openInterest: 2, notionalValue: 100_000 }]]);
+      },
+      async (symbol, size, mark) => {
+        expect([symbol, size, mark]).toEqual(["BTCUSD_PERP", 100, 50_000]);
+        return { openInterest: 0.5, notionalValue: 25_000 };
+      },
+    );
+    expect([...hydration.keys()]).toEqual(["BTC", "BTCUSD_PERP"]);
+    const updated = applyBinanceOpenInterestHydration([linear, inverse], hydration);
+    expect(updated.map((row) => row.source)).toEqual([
+      { ...linear.source, openInterest: 2, notionalValue: 100_000, oiLoaded: true },
+      { ...inverse.source, openInterest: 0.5, notionalValue: 25_000, oiLoaded: true },
+    ]);
   });
 
   test("reselects a same-ID pending row after refresh and restores its OI notional", () => {

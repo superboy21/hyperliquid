@@ -1,5 +1,6 @@
 import { applySpotQuoteFilter, DEFAULT_SPOT_QUOTE_FILTER, type SpotQuoteFilter } from "./market";
 import { marketId, type ArbitrageMarket } from "./model";
+import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
 
 export type ParsedArbitrageQuery =
   | { kind: "empty" }
@@ -55,6 +56,10 @@ export function marketMatches(market: ArbitrageMarket, term: string): boolean {
   const needle = term.trim().toLowerCase();
   if (OKX_CONTRACT_ID.test(needle)) {
     return market.kind === "perp" && market.source.exchange === "OKX"
+      && market.source.rawSymbol?.toLowerCase() === needle;
+  }
+  if (isBinanceCoinmPerpSymbol(needle)) {
+    return market.kind === "perp" && market.source.exchange === "Binance"
       && market.source.rawSymbol?.toLowerCase() === needle;
   }
   return needle.length > 0 && identifiers(market).some((value) => value.toLowerCase().includes(needle));

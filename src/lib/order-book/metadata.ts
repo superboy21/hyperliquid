@@ -1,9 +1,12 @@
 import { getGateQuantoMultiplier } from "../gateio";
 import { okxFetch } from "../adapters/okx";
+import { getBinanceCoinmContractSize } from "../adapters/binance-coinm";
+import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
 import { throwIfAborted } from "../utils/abort";
 import { BookError, type BookTarget } from "./types";
 
 export type QuantityUnit = { factor: number; inverse: boolean };
+export const isBinanceCoinmPerp = isBinanceCoinmPerpSymbol;
 const successful = new Map<string, QuantityUnit>();
 const bulkFlights = new Map<"SWAP" | "FUTURES", Promise<void>>();
 export function clearBookQuantityMultiplierCache(): void { successful.clear(); }
@@ -79,13 +82,18 @@ export async function getOkxImpactQuantityUnit(target: BookTarget, signal?: Abor
 
 export async function getBookQuantityUnit(target: BookTarget, signal?: AbortSignal): Promise<QuantityUnit> {
   throwIfAborted(signal);
-  if (target.kind === "spot" || (target.exchange !== "Gate.io" && target.exchange !== "OKX")) return { factor: 1, inverse: false };
+  if (target.kind === "spot" || (target.exchange !== "Gate.io" && target.exchange !== "OKX" && !(target.exchange === "Binance" && isBinanceCoinmPerp(target.rawSymbol)))) return { factor: 1, inverse: false };
   const key = cacheKey(target);
   const cached = successful.get(key);
   if (cached) return cached;
   try {
     let unit: QuantityUnit | null = null;
-    if (target.exchange === "Gate.io") {
+    if (target.exchange === "Binance") {
+      if (target.quoteAsset.toUpperCase() !== "USD" || target.rawSymbol !== `${target.baseAsset.toUpperCase()}USD_PERP`)
+        throw new BookError("unsupported-quantity-unit", "币本位合约资产不匹配");
+      const factor = await getBinanceCoinmContractSize(target.rawSymbol, signal);
+      if (factor != null) unit = { factor, inverse: true };
+    } else if (target.exchange === "Gate.io") {
       const factor = await getGateQuantoMultiplier(target.rawSymbol, signal);
       if (factor != null) unit = { factor, inverse: false };
     } else {

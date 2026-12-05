@@ -226,6 +226,14 @@ HIP-3 市场由 API 动态发现，不设硬编码列表；当前启用的 dex �
 - 「溢价指数 → 自适应」读取 `premiumIndexKlines` 最新一分钟 K 线 close。该接口未列入 Aster V3 官方文档，单元格悬停会注明；缺失时留空，不用盘口估算替代。固定美元预算仍用 Aster 盘口和指数价按统一公式估算。
 - 永续盘口支持 REST 与公开 WebSocket（`fstream.asterdex.com` 局部深度）；现货盘口仅 REST。均无 RPI 盘口。
 
+### Binance 币本位永续（COIN-M）
+
+在 `/search` 选择 **Binance**，搜索 `BTC`、`BTCUSD CM` 或完整合约 ID `BTCUSD_PERP`。币本位永续与同币种的 USDⓈ-M 永续分别展示。列表随 Binance 更新，仅纳入交易中的币本位永续，不纳入季度等到期交割合约；`/funding` 保持原范围。
+
+- 持仓价值和成交额按张数 × USD 合约面值计算；实时盘口和 Impact 再按各档价格换算为基础币数量。
+- 资金费率历史与实时预测分开取数；配对交易的币本位资金收益按固定 USD 面值折算，不把线性合约的价格权重套到币本位腿上。
+- 普通盘口使用 COIN-M 接口；RPI REST 深度使用 Binance 统一的 `fapi/v1/rpiDepth`。两条路径均保留原始合约 ID。
+
 ### OKX CM 永续与 UM X 合约
 
 `/search` 保留原有 USDT 永续，并动态纳入 OKX 在线的**加密币本位永续（CM）**与 **USD 本位 X 合约（UM X）**。同币种的各类合约独立展示；可用币种、显示名或完整 OKX 合约 ID 搜索。

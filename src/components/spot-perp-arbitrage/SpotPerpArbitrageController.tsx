@@ -33,6 +33,7 @@ import { toBookTarget } from "@/lib/order-book/project";
 import type { BookTarget } from "@/lib/order-book/types";
 import { useLiveOrderBook } from "@/hooks/use-live-order-book";
 import { fetchOfficialPremium, prefetchOfficialPremiumContext } from "@/lib/official-premium";
+import { isBinanceCoinmPerpSymbol } from "@/lib/binance-coinm-symbol";
 import { fetchKrakenPremiumSnapshot } from "@/lib/adapters/kraken-premium";
 import { DETAIL_LANE_PROFILE } from "@/lib/search-detail-lanes";
 import { getSearchIntervalMs, type SearchCandleResult, type SearchChartInterval } from "@/lib/search-candles";
@@ -160,9 +161,10 @@ export function hasSelectedBitgetPerp(...markets: Array<ArbitrageMarket | null |
 }
 
 function hasFixedUsdFundingNotional(market: ArbitrageMarket): boolean {
-  return market.kind === "perp"
-    && market.source.exchange === "OKX"
-    && market.source.rawSymbol?.endsWith("-USD-SWAP") === true;
+  if (market.kind !== "perp") return false;
+  const { exchange, rawSymbol } = market.source;
+  return (exchange === "OKX" && rawSymbol?.endsWith("-USD-SWAP") === true)
+    || (exchange === "Binance" && isBinanceCoinmPerpSymbol(rawSymbol));
 }
 
 /** Pair identity used to scope combined-book preferences and payload checks. */

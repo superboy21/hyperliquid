@@ -1,6 +1,7 @@
 import { marketId, type ArbitrageMarket } from "../spot-perp-arbitrage/model";
 import { isUsdQuote } from "./quote";
 import type { BookTarget, NormalizedOrderBook, ProjectedBook, ProjectedBookLevel, SpotExchangeName } from "./types";
+import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
 
 const EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 /**
@@ -77,6 +78,8 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
     } else if (exchange === "Lighter") {
       assets = pairAssets(rawSymbol) ?? (present(perp.symbol) && !/^Market \d+$/i.test(perp.symbol)
         ? [perp.symbol, "USDC"] : null);
+    } else if (exchange === "Binance" && isBinanceCoinmPerpSymbol(rawSymbol)) {
+      assets = [rawSymbol.slice(0, -"USD_PERP".length), "USD"];
     } else if (exchange === "Kraken") {
       assets = /^PF_[A-Z0-9]+USD$/.test(rawSymbol) ? [perp.symbol, "USD"] : null;
     } else if (exchange === "OKX" && /^[A-Z0-9]+-USD_UM_XPERP-\d{6}$/.test(rawSymbol)) {

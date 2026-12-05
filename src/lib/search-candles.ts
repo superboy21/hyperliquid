@@ -6,6 +6,8 @@ import { getCandleSnapshot as hlGetCandleSnapshot, getFundingHistoryRange as hlG
 import { lighterFetch } from "./lighter";
 import { fetchOkxFundingHistory as fetchOkxFundingHistoryCanonical, okxFetch } from "./adapters/okx";
 import { binanceFetch, binanceKlinesFetch } from "./adapters/binance";
+import { fetchBinanceCoinmCandles, fetchBinanceCoinmFundingHistory, getBinanceCoinmContractSize } from "./adapters/binance-coinm";
+import { isBinanceCoinmPerpSymbol } from "./binance-coinm-symbol";
 import { fetchBitgetCandles, fetchBitgetFundingHistory } from "./adapters/bitget";
 import { fetchBybitCandles, fetchBybitFundingHistory, resolveBybitFundingHistoryWindowMs } from "./adapters/bybit";
 import { isAbortLikeError, throwIfAborted } from "./utils/abort";
@@ -1170,6 +1172,23 @@ export async function fetchSearchCandles(
     }
     case "Binance": {
       const rawSymbol = rate.rawSymbol || `${rate.symbol}USDT`;
+      if (isBinanceCoinmPerpSymbol(rawSymbol)) {
+        const contractSize = rate.contractSizeUsd ?? await getBinanceCoinmContractSize(rawSymbol, signal);
+        if (!contractSize) return empty;
+        const candles = await fetchBinanceCoinmCandles(rawSymbol, interval, contractSize, signal);
+        if (candles.length === 0) return empty;
+        const start = candles[0].openTime;
+        const end = Math.min(Date.now(), candles[candles.length - 1].closeTime);
+        const history = await fetchBinanceCoinmFundingHistory(rawSymbol, signal, start, end).catch((error) => {
+          if (signal?.aborted || isAbortLikeError(error)) throw error;
+          console.warn("[SearchCandles] Binance COIN-M funding history unavailable:", error);
+          return [];
+        });
+        const fundingHistory = history.map(({ timestamp, fundingRate, markPrice }) => ({
+          time: timestamp, rate: fundingRate, markPrice,
+        }));
+        return { ...empty, candles, fundingRates: aggregateFundingRatesToCandles(fundingHistory, candles, rate.fundingInterval) };
+      }
       const candles = await fetchBinanceCandles(rawSymbol, interval, signal);
       const cutoffTime = candles.length > 0 ? Math.min(...candles.map((candle) => candle.openTime)) : 0;
       const fundingHistory = candles.length > 0

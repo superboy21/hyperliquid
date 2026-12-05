@@ -5,6 +5,7 @@
 import { fetchL2Book } from "./hyperliquid";
 import { lighterFetch, getMarketMap } from "./lighter";
 import { binanceFetch } from "./adapters/binance";
+import { binanceCoinmFetch } from "./adapters/binance-coinm";
 import { okxFetch } from "./adapters/okx";
 import { fetchBitgetImpactSpread, fetchBitgetImpactSpreadDetail, fetchBitgetOrderBook } from "./adapters/bitget";
 import { fetchBybitImpactSpread, fetchBybitImpactSpreadDetail, fetchBybitOrderBook, type BybitRequest } from "./adapters/bybit";
@@ -13,7 +14,7 @@ import { fetchAsterPerpOrderBook } from "./adapters/aster";
 import { bookTopBbo, clampRpiDepth, type BookMode } from "./rpi-book";
 import { requireBitgetRawSymbol, type SearchExchangeRate } from "./search";
 import { getGateOrderBook, getGateQuantoMultiplier } from "./gateio";
-import { baseQuantity, getOkxImpactQuantityUnit, okxInstrumentCategory, type QuantityUnit } from "./order-book/metadata";
+import { baseQuantity, getBookQuantityUnit, getOkxImpactQuantityUnit, isBinanceCoinmPerp, okxInstrumentCategory, type QuantityUnit } from "./order-book/metadata";
 import {
   computeOrderBookImpactDetail,
   computeOrderBookImpactSpread,
@@ -143,15 +144,15 @@ async function fetchGateioBook(
   }
 }
 
-function normalizeBinanceDepthPayload(data: { bids?: Array<[string, string]>; asks?: Array<[string, string]> }): NormalizedOrderBook {
+function normalizeBinanceDepthPayload(data: { bids?: Array<[string, string]>; asks?: Array<[string, string]> }, unit: QuantityUnit = { factor: 1, inverse: false }): NormalizedOrderBook {
   const bids: NormalizedBookLevel[] = (data.bids ?? []).map(([px, qty]) => ({
     price: Number.parseFloat(px),
-    quantity: Number.parseFloat(qty),
+    quantity: baseQuantity(Number.parseFloat(qty), Number.parseFloat(px), unit),
   })).filter((l) => l.price > 0 && l.quantity > 0);
 
   const asks: NormalizedBookLevel[] = (data.asks ?? []).map(([px, qty]) => ({
     price: Number.parseFloat(px),
-    quantity: Number.parseFloat(qty),
+    quantity: baseQuantity(Number.parseFloat(qty), Number.parseFloat(px), unit),
   })).filter((l) => l.price > 0 && l.quantity > 0);
 
   return { bids, asks };
@@ -161,9 +162,10 @@ async function fetchBinanceBook(
   symbol: string,
   depthLimit: number,
   signal?: AbortSignal,
+  unit?: QuantityUnit,
 ): Promise<NormalizedOrderBook | null> {
   try {
-    const response = await binanceFetch(
+    const response = await (isBinanceCoinmPerp(symbol) ? binanceCoinmFetch : binanceFetch)(
       "depth",
       `symbol=${encodeURIComponent(symbol)}&limit=${depthLimit}`,
       { signal },
@@ -176,7 +178,7 @@ async function fetchBinanceBook(
       asks: Array<[string, string]>;
     };
 
-    return normalizeBinanceDepthPayload(data);
+    return normalizeBinanceDepthPayload(data, unit);
   } catch {
     return null;
   }
@@ -184,11 +186,12 @@ async function fetchBinanceBook(
 
 /**
  * Binance USDⓈ-M RPI 盘口（/fapi/v1/rpiDepth）：RPI 订单已聚合进价位，响应与普通
- * depth 同构；limit 仅支持 1000（权重 20）。对无 RPI 白名单的合约返回的即普通盘口。
+ * depth 同构；limit 仅支持 1000（权重 20）。支持币本位永续并按每档价格换算。
  */
 async function fetchBinanceRpiBook(
   symbol: string,
   signal?: AbortSignal,
+  unit?: QuantityUnit,
 ): Promise<NormalizedOrderBook | null> {
   try {
     const response = await binanceFetch(
@@ -204,7 +207,7 @@ async function fetchBinanceRpiBook(
       asks: Array<[string, string]>;
     };
 
-    return normalizeBinanceDepthPayload(data);
+    return normalizeBinanceDepthPayload(data, unit);
   } catch {
     return null;
   }
@@ -330,6 +333,16 @@ async function fetchImpactOrderBook(
     case "Hyperliquid": return fetchHyperliquidBook(rawSymbol, signal);
     case "Gate.io": { const b = await fetchGateioBook(rawSymbol, resolvePerpImpactDepth("Gate.io", depthMode), signal, bookMode); return b === "no_multiplier" ? b : b; }
     case "Binance":
+      if (isBinanceCoinmPerp(rawSymbol)) {
+        const base = rawSymbol.slice(0, -"USD_PERP".length);
+        try {
+          const unit = await getBookQuantityUnit({ id: rawSymbol, exchange: "Binance", kind: "perp", rawSymbol, baseAsset: base, quoteAsset: "USD" }, signal);
+          return bookMode === "rpi" ? fetchBinanceRpiBook(rawSymbol, signal, unit) : fetchBinanceBook(rawSymbol, resolvePerpImpactDepth("Binance", depthMode), signal, unit);
+        } catch {
+          if (signal?.aborted) throw signal.reason;
+          return "no_multiplier";
+        }
+      }
       // rpiDepth limit 固定 1000，无需按 depthMode 缩放。
       return bookMode === "rpi" ? fetchBinanceRpiBook(rawSymbol, signal) : fetchBinanceBook(rawSymbol, resolvePerpImpactDepth("Binance", depthMode), signal);
     case "OKX": {

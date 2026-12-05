@@ -4,6 +4,7 @@ import { buildSpotUpstreamRequest } from "../spot-upstream";
 import { fetchL2Book } from "../hyperliquid";
 import { getGateOrderBook } from "../gateio";
 import { binanceFetch } from "../adapters/binance";
+import { binanceCoinmFetch } from "../adapters/binance-coinm";
 import { okxFetch } from "../adapters/okx";
 import { lighterFetch } from "../lighter";
 import { fetchBitgetOrderBook } from "../adapters/bitget";
@@ -14,7 +15,7 @@ import { throwIfAborted } from "../utils/abort";
 import { clampRpiDepth, normalizeSpotRpiOrderBook } from "../rpi-book";
 import type { BookFrame, BookTarget, BookMode } from "./types";
 import { BookError } from "./types";
-import { baseQuantity, getBookQuantityUnit } from "./metadata";
+import { baseQuantity, getBookQuantityUnit, isBinanceCoinmPerp } from "./metadata";
 
 const slugs: Record<BookTarget["exchange"], string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster" };
 type RawBook = { bids: unknown; asks: unknown; time?: unknown; sequence?: unknown; route: string };
@@ -117,8 +118,9 @@ async function getRaw(target: BookTarget, mode: BookMode, signal?: AbortSignal, 
     return { bids: data.bids, asks: data.asks, time: Number.isFinite(seconds) ? seconds * 1000 : null, sequence: payload.id, route: mode === "rpi" ? "/api/v4/futures/usdt/rpi_order_book" : "/api/v4/futures/usdt/order_book" };
   }
   if (exchange === "Binance") {
-    const endpoint = mode === "rpi" ? "rpiDepth" : "depth"; const response = await binanceFetch(endpoint, `symbol=${encodeURIComponent(target.rawSymbol)}&limit=${mode === "rpi" ? 1000 : 100}`, { signal });
-    throwIfAborted(signal); if (!response.ok) httpError(response); const d = await response.json(); return { bids: d.bids, asks: d.asks, time: d.E, sequence: d.lastUpdateId, route: `/fapi/v1/${endpoint}` };
+    const coinm = isBinanceCoinmPerp(target.rawSymbol);
+    const endpoint = mode === "rpi" ? "rpiDepth" : "depth"; const response = await (coinm && mode === "normal" ? binanceCoinmFetch : binanceFetch)(endpoint, `symbol=${encodeURIComponent(target.rawSymbol)}&limit=${mode === "rpi" ? 1000 : 100}`, { signal });
+    throwIfAborted(signal); if (!response.ok) httpError(response); const d = await response.json(); return { bids: d.bids, asks: d.asks, time: d.E, sequence: d.lastUpdateId, route: `/${coinm && mode === "normal" ? "dapi" : "fapi"}/v1/${endpoint}` };
   }
   if (exchange === "OKX") {
     const endpoint = mode === "rpi" ? "market/books-rpi" : "market/books"; const response = await okxFetch(`/api/okx?endpoint=${endpoint}&instId=${encodeURIComponent(target.rawSymbol)}&sz=${mode === "rpi" ? 50 : 5}`, { signal });
