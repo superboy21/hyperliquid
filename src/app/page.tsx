@@ -62,6 +62,14 @@ const TOOLS: ToolEntry[] = [
     accent: "blue",
     iconPath: "M3 17l6-6 4 4 8-8M15 7h6v6",
   },
+  {
+    href: "/exchange-rules",
+    name: "交易所手续费与特殊规则",
+    description: "查阅各交易所费率与 VIP 门槛、永续 DEX 保证金资产，以及分红处理规则。",
+    actionLabel: "查看规则",
+    accent: "violet",
+    iconPath: "M9 5h10M9 12h10M9 19h10M5 5h.01M5 12h.01M5 19h.01",
+  },
 ];
 
 export default function Home() {

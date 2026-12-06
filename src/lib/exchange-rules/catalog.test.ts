@@ -1,0 +1,109 @@
+import { describe, expect, test } from "bun:test";
+import { dividends } from "./dividends";
+import { getAssetRequirements } from "./asset-requirements";
+import { buildFeeComparison } from "./comparison";
+import { groupFeeProducts } from "./fee-groups";
+import type { Product } from "./types";
+import { cexA } from "./fees-cex-a";
+import { cexB } from "./fees-cex-b";
+import { dex } from "./fees-dex";
+
+const venues = [...cexA, ...cexB, ...dex];
+
+describe("exchange rules catalog", () => {
+  test("contains the project venues without duplicates and links each product to a source", () => {
+    const names = venues.map(({ name }) => name.toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.some((name) => /htx|mexc/.test(name))).toBe(false);
+    for (const name of ["binance", "okx", "gate", "bybit", "bitget", "kraken", "hyperliquid", "aster", "lighter"]) {
+      expect(names.some((value) => value.includes(name))).toBe(true);
+    }
+    for (const venue of venues) {
+      expect(venue.products.length).toBeGreaterThan(0);
+      for (const product of venue.products) {
+        expect(new URL(product.source).protocol).toBe("https:");
+        expect(new Set(product.tiers.map(({ tier, threshold }) => JSON.stringify([tier, threshold]))).size).toBe(product.tiers.length);
+        for (const tier of product.tiers) {
+          for (const value of [tier.tier, tier.threshold, tier.maker, tier.taker]) expect(value.trim()).not.toBe("");
+        }
+      }
+    }
+  });
+
+  test("keeps one asset-only requirement per listed tier at each venue", () => {
+    for (const venue of venues) {
+      const requirements = getAssetRequirements(venue);
+      expect(requirements.length).toBeGreaterThan(0);
+      expect(new Set(requirements.map(({ tier }) => tier)).size).toBe(requirements.length);
+      for (const { assetThreshold } of requirements) {
+        expect(assetThreshold).toMatch(/(?:USD|USDT|BNB|GT|BGB|HYPE|LIT|ASTER)/);
+        expect(assetThreshold).not.toMatch(/(?:成交量|成交额|交易量)\s*[≥><≤=]\s*\d/);
+      }
+    }
+    const binance = venues.find(({ name }) => name === "Binance")!;
+    expect(getAssetRequirements(binance)).toHaveLength(9);
+    expect(getAssetRequirements(binance)[0]?.assetThreshold).toMatch(/5\s*BNB.*且.*100,?000\s*USD/);
+    const aster = venues.find(({ name }) => name === "Aster")!;
+    expect(getAssetRequirements(aster).some(({ assetThreshold }) => /500\s*ASTER/.test(assetThreshold))).toBe(true);
+  });
+
+  test("compares base rates with the correct $100k tiers by product", () => {
+    const rows = buildFeeComparison(venues);
+    expect(new Set(rows.map(({ venue }) => venue)).size).toBe(venues.length);
+    expect(rows.every(({ base, asset }) => base !== null && asset !== null)).toBe(true);
+    const spot = (venue: string) => rows.find((row) => row.venue === venue && row.product.startsWith("现货"));
+    expect(spot("Gate")?.base?.tier).toBe("VIP 0");
+    expect(spot("Gate")?.asset).toMatchObject({ tier: "VIP 6", maker: "0.0850%", taker: "0.0900%" });
+    expect(getAssetRequirements(venues.find(({ name }) => name === "Gate")!).find(({ tier }) => tier === "VIP 6")?.assetThreshold).toContain("100,000 USD");
+    expect(rows.find(({ product }) => product === "USDT 本位加密永续 / 期货")?.asset).toMatchObject({ tier: "VIP 6", maker: "0.0180%", taker: "0.0420%" });
+    expect(spot("OKX")?.asset?.tier).toBe("VIP 1");
+    expect(spot("Bybit")?.asset?.tier).toBe("VIP 1");
+    expect(spot("Bitget")?.asset?.tier).toBe("VIP 2");
+    expect(spot("Kraken Pro")?.asset?.tier).toBe("Tier 5");
+    expect(spot("Binance")?.note).toContain("5 BNB");
+    for (const row of rows.filter(({ venue }) => dex.some(({ name }) => name === venue))) {
+      expect(row.asset).toBe(row.base);
+    }
+  });
+
+  test("merges only identical fee schedules and retains product-specific notes", () => {
+    const product = (name: string, maker: string, vipRate: string, note: string): Product => ({
+      name, source: "https://example.com/fees", tiers: [
+        { tier: "基础", threshold: "无", maker, taker: "0.1%", notes: note },
+        { tier: "VIP 1", threshold: "≥100,000 USD", maker: vipRate, taker: "0.05%" },
+      ],
+    });
+    const a = product("Spot", "0.020%", "0.01%", "折扣 A");
+    const b = product("Margin", "0.0200%", "0.010%", "折扣 B");
+    const c = product("Perp", "0.020%", "0.00%", "折扣 C");
+    const d = { ...b, name: "Options", tiers: b.tiers.map((tier) => ({ ...tier, threshold: "其他条件" })) };
+    const groups = groupFeeProducts([a, b, c, d]);
+    expect(groups.map((group) => group.products.map(({ name }) => name))).toEqual([["Spot", "Margin"], ["Perp"], ["Options"]]);
+    expect(groups[0].tiers[0].notes).toEqual(["Spot：折扣 A", "Margin：折扣 B"]);
+    const missing = { ...a, tiers: [] };
+    expect(groupFeeProducts([missing, { ...missing, name: "Unknown" }])).toHaveLength(2);
+    const flatSchedule = { ...a, tiers: a.tiers.map((entry) => ({ ...entry, maker: "0%", taker: "0.01%", notes: "固定优惠" })) };
+    expect(groupFeeProducts([flatSchedule])[0].tiers).toEqual([{ tier: "基础、VIP 1", maker: "0%", taker: "0.01%", notes: ["固定优惠"] }]);
+
+    const binance = venues.find(({ name }) => name === "Binance")!;
+    expect(groupFeeProducts(binance.products).some(({ products }) => products.length === 2)).toBe(true);
+    expect(buildFeeComparison(venues).some(({ venue, product: label }) => venue === "Binance" && label.includes("USDT 本位永续") && label.includes("币本位期货"))).toBe(true);
+  });
+
+  test("links collateral rules for every DEX", () => {
+    expect(dex).toHaveLength(3);
+    for (const venue of dex) {
+      expect(venue.collateral).toBeTruthy();
+      expect(new URL(venue.collateralSource ?? "").protocol).toBe("https:");
+    }
+  });
+
+  test("keeps tradeXYZ, Lighter and Binance dividend treatment distinct", () => {
+    expect(dividends).toHaveLength(9);
+    expect(dividends.some(({ name }) => /HTX|MEXC/i.test(name))).toBe(false);
+    const lighter = dividends.find(({ name }) => name === "Lighter")!;
+    expect([lighter.us, lighter.kr, lighter.strc, lighter.hk]).toEqual(Array(4).fill("不单独结算"));
+    expect(dividends.find(({ name }) => name === "Binance")?.api).toContain("rateType=Special");
+    expect(dividends.find(({ name }) => name.includes("tradeXYZ"))?.api).toContain("仅适用于 tradeXYZ");
+  });
+});

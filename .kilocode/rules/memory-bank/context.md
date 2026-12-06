@@ -2,6 +2,8 @@
 
 ## Current State
 
+- `/exchange-rules` is a standalone, source-linked reference for exchange fees, VIP thresholds and product exceptions, DEX collateral eligibility, and equity-perpetual dividend treatment. The page uses the same full-width responsive gutters as `/search`. Each venue has one shared VIP asset-threshold table and one grouped product-fee table under native collapsed details; equivalent schedules and repeated rate rows are combined while keeping product-specific notes and sources. Volume thresholds are not displayed. A cross-venue comparison reuses catalogue rates for base versus 100,000 USD of qualifying assets, including Gate VIP 6 per user confirmation and explicit eligibility caveats. Its catalogue in `src/lib/exchange-rules/` is a dated manual snapshot, not a live quote or account-specific fee schedule. Missing public data is labelled, and dividend settlement is distinguished from public funding history. It does not change trading or funding calculations.
+
 **Template Status**: ✅ Active Development - Seven-Exchange Funding and Eight-Exchange Search Toolkit
 
 `/funding` covers Hyperliquid, Gate.io, Binance, OKX, Lighter, Bitget, and Bybit. `/search` hosts Spot/Perp combination analysis for those venues plus Kraken:
