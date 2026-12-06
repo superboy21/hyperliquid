@@ -35,7 +35,16 @@ describe("Bitget proxy contract", () => {
   test("rejects unknown, repeated, missing, and invalid parameters before upstream I/O", async () => {
     const queries = [
       "action=unknown",
-      "action=tickers&category=COIN-FUTURES",
+      "action=tickers&category=SPOT",
+      "action=tickers&category=COIN-FUTURES&category=USDC-FUTURES",
+      "action=orderbook&symbol=_",
+      "action=orderbook&symbol=BTC_USDT",
+      "action=orderbook&symbol=BTCUSD_CM&category=USDT-FUTURES",
+      "action=orderbook&symbol=BTCUSD_CM&category=USDC-FUTURES",
+      "action=orderbook&symbol=BTCUSDT&category=COIN-FUTURES",
+      "action=orderbook&symbol=BTCPERP&category=COIN-FUTURES",
+      "action=orderbook&symbol=BTCUSDT&category=USDC-FUTURES",
+      `action=orderbook&symbol=${"A".repeat(35)}USD_CM`,
       "action=tickers&symbol=BTCUSDT&symbol=ETHUSDT",
       "action=history-fund-rate",
       "action=history-fund-rate&symbol=btc-usdt",
@@ -48,6 +57,21 @@ describe("Bitget proxy contract", () => {
       "action=rpi-orderbook&symbol=BTCUSDT&limit=201",
     ];
     for (const query of queries) expect((await GET(request(query))).status).toBe(400);
+  });
+
+  test("isolates product caches and routes native symbols and explicit categories", async () => {
+    const fetchMock = spyOn(globalThis, "fetch").mockImplementation(async (url) => Response.json({ code: "00000", msg: "success", data: [new URL(String(url)).searchParams.get("category")] }));
+    try {
+      for (const category of ["USDT-FUTURES", "USDC-FUTURES", "COIN-FUTURES", "USDC-FUTURES"]) {
+        const response = await GET(request(`action=instruments&category=${category}`));
+        expect((await response.json()).data).toEqual([category]);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      for (const [symbol, category] of [["BTCUSD_CM", "COIN-FUTURES"], ["BTCPERP", "USDC-FUTURES"]]) {
+        expect((await GET(request(`action=orderbook&symbol=${symbol}`))).status).toBe(200);
+        expect(new URL(String(fetchMock.mock.calls.at(-1)![0])).searchParams.get("category")).toBe(category);
+      }
+    } finally { fetchMock.mockRestore(); }
   });
 
   test("accepts rpi-orderbook limit 200 while keeping ordinary orderbook at 1000", async () => {

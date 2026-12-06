@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { proxyFetch } from "@/lib/utils/proxy";
 import { proxyFailureResponse, retryAfterHeaders } from "@/lib/utils/proxy-error";
 import { InflightJsonCache } from "@/lib/utils/inflight-json-cache";
+import { getBybitPerpCategory } from "@/lib/bybit-perp-category";
 
 const API_BASE = "https://api.bybit.com";
 const TIMEOUT_MS = 10_000;
@@ -9,7 +10,7 @@ const TIMEOUT_MS = 10_000;
 const MAX_KLINE_LIMIT = 1000;
 const MAX_FUNDING_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 const SYMBOL_RE = /^[A-Z0-9]{1,40}$/;
-const CURSOR_RE = /^[A-Za-z0-9_-]{1,200}$/;
+const CURSOR_RE = /^(?:[A-Za-z0-9_=-]|%[A-Fa-f0-9]{2}){1,1000}$/;
 const INTERVALS = new Set(["1", "3", "5", "15", "30", "60", "120", "240", "360", "720", "D", "W", "M"]);
 /** Duration of every accepted kline interval, used for the bounded window cap. */
 const INTERVAL_MS: Record<string, number> = {
@@ -64,8 +65,8 @@ export function mappedBybitStatus(httpStatus: number, code?: number | string): n
 }
 export function bybitActionPath(action: string): string | null { return ACTIONS[action]?.path ?? null; }
 
-function canonicalBybitKey(action: string, spec: ActionSpec, values: Record<string, string | null>): string {
-  return JSON.stringify(["bybit", action, spec.allowed.map((key) => [key, values[key] ?? null])]);
+function canonicalBybitKey(action: string, spec: ActionSpec, values: Record<string, string | null>, category: string): string {
+  return JSON.stringify(["bybit", action, category, spec.allowed.map((key) => [key, values[key] ?? null])]);
 }
 function bybitCachePolicy(action: string): { cache: InflightJsonCache; ttlMs: number } | null {
   if (action === "instruments") return { cache: bybitCache, ttlMs: CACHE_TTL_MS };
@@ -125,12 +126,15 @@ export async function GET(request: NextRequest) {
   const spec = action ? ACTIONS[action] : undefined;
   if (!spec) return badRequest("Unknown or missing action");
   const actionName = action as string;
-  const allowed = new Set(["action", ...spec.allowed]);
+  const allowed = new Set(["action", "category", ...spec.allowed]);
   for (const key of params.keys()) if (!allowed.has(key) || params.getAll(key).length !== 1) return badRequest("Unknown or repeated parameter");
   for (const key of spec.required) if (!params.get(key)) return badRequest(`Missing required parameter: ${key}`);
+  const category = params.get("category") ?? "linear";
+  if (category !== "linear" && category !== "inverse") return badRequest("Invalid category");
 
   const symbol = params.get("symbol");
   if (symbol !== null && !SYMBOL_RE.test(symbol)) return badRequest("Invalid symbol");
+  if (symbol !== null && category === "inverse" && getBybitPerpCategory(symbol) !== "inverse") return badRequest("Invalid inverse perpetual symbol");
   const interval = params.get("interval");
   if (interval !== null && !INTERVALS.has(interval)) return badRequest("Invalid interval");
   const cursor = params.get("cursor");
@@ -158,7 +162,7 @@ export async function GET(request: NextRequest) {
   }
 
   const upstream = new URL(spec.path, API_BASE);
-  upstream.searchParams.set("category", "linear");
+  upstream.searchParams.set("category", category);
   if (actionName === "instruments") upstream.searchParams.set("status", "Trading");
   const values: Record<string, string | null> = {};
   for (const key of spec.allowed) {
@@ -169,7 +173,7 @@ export async function GET(request: NextRequest) {
   const policy = bybitCachePolicy(actionName);
   try {
     const envelope = policy
-      ? await policy.cache.getOrLoad(canonicalBybitKey(actionName, spec, values), policy.ttlMs, () => loadBybit(upstream), request.signal)
+      ? await policy.cache.getOrLoad(canonicalBybitKey(actionName, spec, values, category), policy.ttlMs, () => loadBybit(upstream), request.signal)
       : await loadBybit(upstream, request.signal);
     if (request.signal.aborted) return proxyFailureResponse(request.signal);
     // Pass the full V5 envelope through unchanged and create a fresh response per caller.

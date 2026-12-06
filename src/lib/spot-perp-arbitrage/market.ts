@@ -2,17 +2,21 @@ import type { SearchExchangeRate } from "../search";
 import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
 import type { ArbitrageMarket } from "./model";
 
-export const SPOT_QUOTE_FILTERS = ["USDT", "USDC", "U", "USD1", "USD", "all"] as const;
+export const SPOT_QUOTE_FILTERS = ["USDT", "USDC", "U", "USD1", "USD"] as const;
 export type SpotQuoteFilter = (typeof SPOT_QUOTE_FILTERS)[number];
 export const DEFAULT_SPOT_QUOTE_FILTER: SpotQuoteFilter = "USDT";
 
 /** Quote selection deliberately leaves every perp row untouched. */
 export function applySpotQuoteFilter(
   markets: readonly ArbitrageMarket[],
-  quote: SpotQuoteFilter = DEFAULT_SPOT_QUOTE_FILTER,
+  quotes: readonly SpotQuoteFilter[] | SpotQuoteFilter | "all" = [DEFAULT_SPOT_QUOTE_FILTER],
 ): ArbitrageMarket[] {
-  if (quote === "all") return [...markets];
-  return markets.filter((market) => market.kind === "perp" || market.source.quoteAsset.toUpperCase() === quote);
+  // Preserve the legacy scalar "all" for existing callers, without exposing it as an option.
+  if (quotes === "all") return [...markets];
+  const selected: readonly string[] = typeof quotes === "string" ? [quotes] : quotes;
+  // The previous "all" also included venue-specific quotes outside the five controls.
+  if (SPOT_QUOTE_FILTERS.every((quote) => selected.includes(quote))) return [...markets];
+  return markets.filter((market) => market.kind === "perp" || selected.includes(market.source.quoteAsset.toUpperCase()));
 }
 
 export type BinanceOpenInterestHydration = ReadonlyMap<

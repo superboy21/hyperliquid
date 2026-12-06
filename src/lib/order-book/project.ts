@@ -2,6 +2,8 @@ import { marketId, type ArbitrageMarket } from "../spot-perp-arbitrage/model";
 import { isUsdQuote } from "./quote";
 import type { BookTarget, NormalizedOrderBook, ProjectedBook, ProjectedBookLevel, SpotExchangeName } from "./types";
 import { isBinanceCoinmPerpSymbol } from "../binance-coinm-symbol";
+import { getBitgetPerpCategory } from "../bitget-perp-category";
+import { isBybitUsdcPerpSymbol } from "../bybit-perp-category";
 
 const EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 /**
@@ -80,6 +82,12 @@ export function toBookTarget(market: ArbitrageMarket): BookTarget | null {
         ? [perp.symbol, "USDC"] : null);
     } else if (exchange === "Binance" && isBinanceCoinmPerpSymbol(rawSymbol)) {
       assets = [rawSymbol.slice(0, -"USD_PERP".length), "USD"];
+    } else if (exchange === "Bitget") {
+      const category = getBitgetPerpCategory(rawSymbol);
+      assets = category === "COIN-FUTURES" ? [rawSymbol.slice(0, -"USD_CM".length), "USD"]
+        : category === "USDC-FUTURES" ? [rawSymbol.slice(0, -"PERP".length), "USDC"] : pairAssets(rawSymbol);
+    } else if (exchange === "Bybit" && isBybitUsdcPerpSymbol(rawSymbol)) {
+      assets = [perp.symbol, "USDC"];
     } else if (exchange === "Kraken") {
       assets = /^PF_[A-Z0-9]+USD$/.test(rawSymbol) ? [perp.symbol, "USD"] : null;
     } else if (exchange === "OKX" && /^[A-Z0-9]+-USD_UM_XPERP-\d{6}$/.test(rawSymbol)) {

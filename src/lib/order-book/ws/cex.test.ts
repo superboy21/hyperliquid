@@ -59,6 +59,70 @@ function connect(t: BookTarget, mode: "normal" | "rpi" = "normal") {
 }
 
 describe("CEX WS adapters", () => {
+  test("Bybit inverse and linear perpetual books route and normalize snapshots and deltas", async () => {
+    for (const [rawSymbol, category] of [["BTCUSD", "inverse"], ["BTCPERP", "linear"], ["BTCUSDT", "linear"]] as const) {
+      for (const mode of ["normal", "rpi"] as const) {
+        const c = connect({ ...target("Bybit", "perp"), rawSymbol }, mode);
+        await Promise.resolve(); c.socket.open();
+        const topic = `orderbook.${mode === "rpi" ? "rpi" : "50"}.${rawSymbol}`;
+        expect(c.url).toBe(`wss://stream.bybit.com/v5/public/${category}`);
+        expect(JSON.parse(c.socket.sent[0])).toEqual({ op: "subscribe", args: [topic] });
+        const row = (price: string, amount: string, rpi: string) => mode === "rpi" ? [price, amount, rpi] : [price, amount];
+        c.socket.message({ topic, type: "snapshot", data: { s: rawSymbol, u: 1, b: [row("100", "200", "100")], a: [row("200", "400", "200")] } });
+        const inverse = category === "inverse";
+        expect(c.frames[0].book.bids[0].quantity).toBe(inverse ? (mode === "rpi" ? 3 : 2) : (mode === "rpi" ? 300 : 200));
+        expect(c.frames[0].book.asks[0].quantity).toBe(inverse ? (mode === "rpi" ? 3 : 2) : (mode === "rpi" ? 600 : 400));
+        c.socket.message({ topic, type: "delta", data: { s: rawSymbol, u: 2, b: [row("100", "100", "100")], a: [] } });
+        expect(c.frames[1].book.bids[0].quantity).toBe(inverse ? (mode === "rpi" ? 2 : 1) : (mode === "rpi" ? 200 : 100));
+        expect(c.frames[1].book.asks[0].quantity).toBe(inverse ? (mode === "rpi" ? 3 : 2) : (mode === "rpi" ? 600 : 400));
+        expect(c.errors).toHaveLength(0);
+        c.close();
+      }
+    }
+  });
+
+  test("Bybit spot USD-like symbol remains spot and base-denominated", async () => {
+    const c = connect({ ...target("Bybit", "spot"), rawSymbol: "BTCUSD" });
+    await Promise.resolve(); c.socket.open();
+    expect(c.url).toBe("wss://stream.bybit.com/v5/public/spot");
+    c.socket.message({ topic: "orderbook.50.BTCUSD", type: "snapshot", data: { s: "BTCUSD", u: 1, b: [["100", "200"]], a: [] } });
+    expect(c.frames[0].book.bids[0].quantity).toBe(200);
+    c.close();
+  });
+
+  test("Bitget perpetual categories route both book modes and normalize CM USD face", async () => {
+    for (const [rawSymbol, instType, inverse] of [
+      ["BTCUSD_CM", "coin-futures", true],
+      ["BTCPERP", "usdc-futures", false],
+      ["BTCUSDT", "usdt-futures", false],
+    ] as const) {
+      for (const mode of ["normal", "rpi"] as const) {
+        const c = connect({ ...target("Bitget", "perp"), rawSymbol }, mode);
+        await Promise.resolve(); c.socket.open();
+        const topic = mode === "rpi" ? "rpi-books5" : "books5";
+        expect(JSON.parse(c.socket.sent[0])).toEqual({ op: "subscribe", args: [{ instType, topic, symbol: rawSymbol }] });
+        const b = mode === "rpi" ? [["100", "200", "100"]] : [["100", "200"]];
+        const a = mode === "rpi" ? [["200", "400", "200"]] : [["200", "400"]];
+        c.socket.message({ arg: { instType: "wrong", topic, symbol: rawSymbol }, data: [{ b, a }] });
+        expect(c.frames).toHaveLength(0);
+        c.socket.message({ arg: { instType, topic, symbol: rawSymbol }, data: [{ b, a }] });
+        expect(c.errors).toHaveLength(0);
+        expect(c.frames[0].book.bids[0].quantity).toBe(inverse ? (mode === "rpi" ? 3 : 2) : (mode === "rpi" ? 300 : 200));
+        expect(c.frames[0].book.asks[0].quantity).toBe(inverse ? (mode === "rpi" ? 3 : 2) : (mode === "rpi" ? 600 : 400));
+        c.close();
+      }
+    }
+  });
+
+  test("Bitget spot with CM-like symbol keeps spot routing and base quantities", async () => {
+    const c = connect({ ...target("Bitget"), rawSymbol: "BTCUSD_CM" });
+    await Promise.resolve(); c.socket.open();
+    expect(JSON.parse(c.socket.sent[0]).args[0].instType).toBe("spot");
+    c.socket.message({ arg: { instType: "spot", topic: "books5", symbol: "BTCUSD_CM" }, data: [{ b: [["100", "200"]], a: [] }] });
+    expect(c.frames[0].book.bids[0].quantity).toBe(200);
+    c.close();
+  });
+
   test("Aster futures consumes combined partial-depth snapshots", async () => {
     const c = connect(target("Aster", "perp")); await Promise.resolve(); c.socket.open();
     expect(c.url).toBe("wss://fstream.asterdex.com/stream?streams=btcusdt@depth20@100ms");

@@ -8,6 +8,8 @@ import {
   createBitgetRequest,
   createBitgetScheduler,
   fetchBitgetCandles,
+  fetchBitgetCanonicalRates,
+  fetchBitgetOrderBook,
   fetchBitgetCanonicalDetail,
   fetchBitgetFundingHistory,
   fetchBitgetImpactSpread,
@@ -27,6 +29,39 @@ import {
 import { computeOrderBookImpactDetail, computeOrderBookImpactSpread, resolvePerpImpactDepth } from "../order-book-impact";
 
 describe("Bitget successful-payload parsing and list normalization", () => {
+  test("loads isolated product catalogues and excludes delivery and offline contracts", async () => {
+    const calls: Array<[string, Record<string, string>]> = [];
+    const request: BitgetRequest = async (action, params) => {
+      calls.push([action, params]);
+      if (action === "instruments") return [
+        { symbol: "BTCUSD_CM", baseCoin: "BTC", type: "perpetual", status: "online" },
+        { symbol: "BTCCMZ26", baseCoin: "BTC", type: "delivery", status: "online" },
+        { symbol: "ETHUSD_CM", baseCoin: "ETH", type: "perpetual", status: "offline" },
+      ];
+      if (action === "tickers") return [{ symbol: "BTCUSD_CM", markPrice: "100", openInterest: "2", turnover24h: "500" }];
+      return [{ symbol: "BTCUSD_CM", fundingRate: "0.01" }];
+    };
+    const rows = await fetchBitgetCanonicalRates(undefined, request, "COIN-FUTURES");
+    expect(calls.map(([, params]) => params)).toEqual([{ category: "COIN-FUTURES" }, { category: "COIN-FUTURES" }, { category: "COIN-FUTURES" }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ rawSymbol: "BTCUSD_CM", openInterest: 2, notionalValue: 200, quoteVolume: 500 });
+  });
+
+  test("routes categories on both transport legs and normalizes inverse books by level price", async () => {
+    for (const [symbol, category] of [["BTCUSD_CM", "COIN-FUTURES"], ["BTCPERP", "USDC-FUTURES"], ["BTCUSDT", "USDT-FUTURES"]]) {
+      const urls: string[] = [];
+      const request = createBitgetRequest({ fetchJson: async (url) => { urls.push(url); if (urls.length === 1) throw new Error("network"); return {}; } });
+      await request("history-fund-rate", { symbol });
+      expect(new URL(urls[0]).searchParams.get("category")).toBe(category);
+      expect(new URL(urls[1], "http://localhost").searchParams.get("category") ?? "USDT-FUTURES").toBe(category);
+    }
+    const request: BitgetRequest = async (action) => action === "rpi-orderbook"
+      ? { a: [["100", "200", "100"]], b: [["50", "50", "50"]] }
+      : { a: [["100", "300"]], b: [["50", "100"]] };
+    expect(await fetchBitgetOrderBook("BTCUSD_CM", 100, undefined, request)).toEqual({ asks: [{ price: 100, baseQty: 3 }], bids: [{ price: 50, baseQty: 2 }] });
+    expect(await fetchBitgetOrderBook("BTCUSD_CM", 100, undefined, request, "rpi")).toEqual({ asks: [{ price: 100, baseQty: 3 }], bids: [{ price: 50, baseQty: 2 }] });
+    expect((await fetchBitgetOrderBook("BTCPERP", 100, undefined, request)).asks[0].baseQty).toBe(300);
+  });
   test("rejects envelopes and malformed successful payloads", () => {
     expect(() => parseBitgetList({ code: "00000", data: [] })).toThrow();
     expect(() => parseBitgetList({ nope: [] })).toThrow();

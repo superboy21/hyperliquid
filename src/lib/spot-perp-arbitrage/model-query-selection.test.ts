@@ -4,7 +4,7 @@ import type { SpotMarketRow } from "../spot-search";
 import type { CanonicalFundingRateRow } from "../types";
 import { applySpotQuoteFilter, DEFAULT_SPOT_QUOTE_FILTER, SPOT_QUOTE_FILTERS } from "./market";
 import { asPerpMarket, asSpotMarket, marketId, toTableRow } from "./model";
-import { parseArbitrageQuery, searchArbitrageMarkets } from "./query";
+import { PERP_SETTLEMENT_FILTERS, parseArbitrageQuery, searchArbitrageMarkets, type PerpSettlementFilter } from "./query";
 import { EMPTY_SELECTION, transitionSelection } from "./selection";
 
 function perp(overrides: Partial<SearchExchangeRate> = {}): SearchExchangeRate {
@@ -126,7 +126,7 @@ describe("unified market model", () => {
   });
 
   test("quote options/order/default are exact and filtering applies only to spots", () => {
-    expect(SPOT_QUOTE_FILTERS).toEqual(["USDT", "USDC", "U", "USD1", "USD", "all"]);
+    expect(SPOT_QUOTE_FILTERS).toEqual(["USDT", "USDC", "U", "USD1", "USD"]);
     expect(DEFAULT_SPOT_QUOTE_FILTER).toBe("USDT");
     const markets = [
       asPerpMarket(perp()),
@@ -135,10 +135,106 @@ describe("unified market model", () => {
     ];
     expect(applySpotQuoteFilter(markets).map(marketId)).toEqual([marketId(markets[0]), marketId(markets[1])]);
     expect(applySpotQuoteFilter(markets, "USDC").map(marketId)).toEqual([marketId(markets[0]), marketId(markets[2])]);
+    const other = asSpotMarket(spot({ quoteAsset: "BTC", marketKey: "btc" }));
+    expect(applySpotQuoteFilter([...markets, other], [])).toEqual([markets[0]]);
+    expect(applySpotQuoteFilter([...markets, other], ["USDT", "USDC"])).toEqual(markets);
+    expect(applySpotQuoteFilter([...markets, other], SPOT_QUOTE_FILTERS)).toEqual([...markets, other]);
+  });
+
+  test("perp settlement selection uses adapter contract identities without filtering spots", () => {
+    expect(PERP_SETTLEMENT_FILTERS).toEqual(["USDT", "USD", "USD1", "coin-m"]);
+    const sources = [
+      perp({ exchange: "Binance", rawSymbol: "BTCUSDT" }),
+      perp({ exchange: "Binance", rawSymbol: "BTCUSDC" }),
+      perp({ exchange: "Binance", rawSymbol: "BTCUSD_PERP" }),
+      perp({ exchange: "OKX", rawSymbol: "BTC-USDT-SWAP" }),
+      perp({ exchange: "OKX", rawSymbol: "BTC-USD-SWAP" }),
+      perp({ exchange: "OKX", rawSymbol: "BTC-USD_UM_XPERP-310404" }),
+      perp({ exchange: "Kraken", rawSymbol: "PF_XBTUSD" }),
+      perp({ exchange: "Hyperliquid", rawSymbol: "BTC" }),
+      perp({ exchange: "Hyperliquid", rawSymbol: "xyz:BTC" }),
+      perp({ exchange: "Lighter", rawSymbol: undefined }),
+      perp({ exchange: "Aster", rawSymbol: "BTCUSD1" }),
+      perp({ exchange: "Aster", rawSymbol: "BTCU" }),
+      perp({ exchange: "Gate.io", rawSymbol: "BTC_USDT" }),
+      perp({ exchange: "Bitget", rawSymbol: "BTCUSDT" }),
+      perp({ exchange: "Bybit", rawSymbol: "BTCUSDT" }),
+    ];
+    const perps = sources.map(asPerpMarket);
+    const spotMarket = asSpotMarket(spot());
+    const markets = [...perps, spotMarket];
+    const find = (...filters: PerpSettlementFilter[]) =>
+      searchArbitrageMarkets(markets, "btc", ["USDT"], "all", new Set(), filters).markets;
+    expect(searchArbitrageMarkets(markets, "btc").markets).toEqual(markets);
+    expect(find(...PERP_SETTLEMENT_FILTERS)).toEqual(markets);
+    expect(find("USDT")).toEqual([perps[0], perps[3], perps[12], perps[13], perps[14], spotMarket]);
+    expect(find("USD")).toEqual([perps[1], perps[5], perps[6], perps[7], perps[9], spotMarket]);
+    expect(find("USD1")).toEqual([perps[10], spotMarket]);
+    expect(find("coin-m")).toEqual([perps[2], perps[4], spotMarket]);
+    expect(find("USD", "coin-m")).toEqual([perps[1], perps[2], perps[4], perps[5], perps[6], perps[7], perps[9], spotMarket]);
+    expect(find()).toEqual([spotMarket]);
+    expect(searchArbitrageMarkets(markets, "btc", [], "spot", new Set(), ["USD"]).markets).toEqual([]);
   });
 });
 
 describe("strict query grammar and matching", () => {
+  test("exact base resolves realistic Binance native perp symbols without stripping HIP-3 namespaces", () => {
+    const eth = asPerpMarket(perp({ symbol: "ETHUSDT", rawSymbol: "ETHUSDT" }));
+    const ethUsdc = asPerpMarket(perp({ symbol: "ETHUSDC", rawSymbol: "ETHUSDC" }));
+    const ethfi = asPerpMarket(perp({ symbol: "ETHFIUSDT", rawSymbol: "ETHFIUSDT" }));
+    const btc = asPerpMarket(perp({ symbol: "BTCUSDT", rawSymbol: "BTCUSDT" }));
+    const btcUsd1 = asPerpMarket(perp({ symbol: "BTCUSD1", rawSymbol: "BTCUSD1" }));
+    const hip3 = asPerpMarket(perp({ exchange: "Hyperliquid", symbol: "xyz:ETH", rawSymbol: "xyz:ETH" }));
+    const markets = [btc, ethfi, eth, hip3, btcUsd1, ethUsdc];
+    expect(searchArbitrageMarkets(markets, "=ETH/=btc", "all").markets).toEqual([eth, ethUsdc, btc, btcUsd1]);
+    expect(searchArbitrageMarkets(markets, "=ethfi", "all").markets).toEqual([ethfi]);
+    expect(searchArbitrageMarkets(markets, "=ETHUSDT", "all").markets).toEqual([eth]);
+    expect(searchArbitrageMarkets(markets, "=xyz:eth", "all").markets).toEqual([hip3]);
+    expect(searchArbitrageMarkets(markets, "eth", "all").markets).toEqual([ethfi, eth, hip3, ethUsdc]);
+  });
+
+  test("exact markers are independent, accept whitespace and reject empty operands", () => {
+    expect(parseArbitrageQuery(" = ETH/=btc ")).toEqual({
+      kind: "combo", mode: "ratio", firstTerm: "= eth", secondTerm: "=btc",
+    });
+    expect(parseArbitrageQuery("=ETH-btc")).toEqual({
+      kind: "combo", mode: "spread", firstTerm: "=eth", secondTerm: "btc",
+    });
+    for (const input of ["=", "=  ", "=/btc", "eth/= ", "= / =btc"]) {
+      expect(parseArbitrageQuery(input)).toEqual({ kind: "invalid" });
+      expect(searchArbitrageMarkets([asPerpMarket(perp())], input).markets).toEqual([]);
+    }
+  });
+
+  test("exact terms match full base or identity, never a substring or quote alone", () => {
+    const eth = asPerpMarket(perp({ symbol: "ETH", rawSymbol: "ETHUSDT" }));
+    const okx = asPerpMarket(perp({ exchange: "OKX", symbol: "ETH", rawSymbol: "ETH-USD-SWAP", displaySymbol: "ETHUSD CM 永续" }));
+    const ethSpot = asSpotMarket(spot({ pair: "ETH/USDT", baseAsset: "ETH", rawSymbol: "ETH-USDT", marketKey: "ETH-USDT" }));
+    const ethfi = asPerpMarket(perp({ symbol: "ETHFI", rawSymbol: "ETHFIUSDT" }));
+    const ethw = asPerpMarket(perp({ symbol: "ETHW", rawSymbol: "ETHWUSDT" }));
+    const quoteOnly = asSpotMarket(spot({ pair: "BTC/ETH", baseAsset: "BTC", quoteAsset: "ETH", rawSymbol: "BTCETH", marketKey: "BTCETH" }));
+    const markets = [eth, okx, ethSpot, ethfi, ethw, quoteOnly];
+    expect(searchArbitrageMarkets(markets, "= eTh", "all").markets).toEqual([eth, okx, ethSpot]);
+    expect(searchArbitrageMarkets(markets, "eth", "all").markets).toEqual(markets);
+    expect(searchArbitrageMarkets(markets, "=ethusdt", "all").markets).toEqual([eth]);
+    expect(searchArbitrageMarkets(markets, "=ETHUSD CM 永续", "all").markets).toEqual([okx]);
+    expect(searchArbitrageMarkets(markets, "= eth-usd-swap", "all").markets).toEqual([okx]);
+    expect(searchArbitrageMarkets(markets, "=ethus", "all").markets).toEqual([]);
+  });
+
+  test("exact ratio union preserves term order, deduplication and filters with mixed fuzzy legs", () => {
+    const btc = asPerpMarket(perp());
+    const eth = asPerpMarket(perp({ exchange: "OKX", symbol: "ETH", rawSymbol: "ETH-USDT-SWAP" }));
+    const ethSpot = asSpotMarket(spot({ pair: "ETH/USDC", baseAsset: "ETH", quoteAsset: "USDC", rawSymbol: "ETHUSDC", marketKey: "ETHUSDC" }));
+    const ethfi = asPerpMarket(perp({ symbol: "ETHFI", rawSymbol: "ETHFIUSDT" }));
+    const markets = [btc, eth, ethSpot, ethfi];
+    expect(searchArbitrageMarkets(markets, "=ETH/=btc", "all").markets).toEqual([eth, ethSpot, btc]);
+    expect(searchArbitrageMarkets(markets, "=eth/=ETH", "all").markets).toEqual([eth, ethSpot]);
+    expect(searchArbitrageMarkets(markets, "=btc/eth", "all").markets).toEqual([btc, eth, ethSpot, ethfi]);
+    expect(searchArbitrageMarkets(markets, "eth/=btc", "all").markets).toEqual([eth, ethSpot, ethfi, btc]);
+    expect(searchArbitrageMarkets(markets, "=eth/=btc", ["USDT"], "perp", new Set<"OKX">(["OKX"]), ["USDT"]).markets).toEqual([eth]);
+  });
+
   test("parses compact normal/combo cases, including BTC/USDT as ratio", () => {
     expect(parseArbitrageQuery("  ")).toEqual({ kind: "empty" });
     expect(parseArbitrageQuery("BTC")).toEqual({ kind: "normal", term: "btc" });

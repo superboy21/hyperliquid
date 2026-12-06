@@ -2,6 +2,7 @@ import type { CanonicalCandlePoint, CanonicalFundingDetail, CanonicalFundingHist
 import { isAbortLikeError } from "@/lib/utils/abort";
 import { computeOrderBookImpactDetail, resolvePerpImpactDepth, type OrderBookImpactDetailResult } from "@/lib/order-book-impact";
 import { clampRpiDepth, normalizeRpiSplitLevels, type BookMode } from "@/lib/rpi-book";
+import { getBybitPerpCategory } from "@/lib/bybit-perp-category";
 
 export type BybitCandleInterval = "1m" | "5m" | "1h" | "4h" | "1d" | "1w";
 export type BybitAction = "instruments" | "tickers" | "funding-history" | "kline" | "premium-index-price-kline" | "orderbook" | "rpi-orderbook";
@@ -25,6 +26,7 @@ export interface BybitTicker {
   prevPrice24h?: string;
   price24hPcnt?: string;
   turnover24h?: string;
+  volume24h?: string;
   openInterest?: string;
   openInterestValue?: string;
   fundingRate?: string;
@@ -306,52 +308,68 @@ export function filterBybitInstruments(rows: BybitInstrument[]): Array<BybitInst
   return rows.filter(isBybitLinearPerp);
 }
 
+export type BybitScope = "usdt" | "linear" | "inverse";
+function inBybitScope(row: BybitInstrument, scope: BybitScope): row is BybitInstrument & { symbol: string } {
+  if (scope === "usdt") return isBybitLinearPerp(row);
+  if (typeof row.symbol !== "string" || !row.symbol || row.status !== "Trading") return false;
+  if (scope === "linear") return row.contractType === "LinearPerpetual" && (row.settleCoin === "USDT" || row.settleCoin === "USDC");
+  return row.contractType === "InversePerpetual" && !!row.baseCoin && row.settleCoin === row.baseCoin;
+}
+
 export type BybitInstrumentCacheOptions = {
   ttlMs?: number;
   now?: () => number;
   maxPages?: number;
 };
 
-/** Pages through instruments-info, filters the linear-USDT universe, and caches it for 1h. */
+/** Pages through instruments-info and caches each filtered scope separately for 1h. */
 export function createBybitInstrumentCache(options: BybitInstrumentCacheOptions = {}) {
   const ttlMs = options.ttlMs ?? 3_600_000;
   const now = options.now ?? Date.now;
   const maxPages = options.maxPages ?? 200;
-  let state: { expiresAt: number; bySymbol: Map<string, BybitInstrument> } | null = null;
-  let inflight: Promise<Map<string, BybitInstrument>> | null = null;
+  const states = new Map<BybitScope, { expiresAt: number; bySymbol: Map<string, BybitInstrument> }>();
+  const inflights = new Map<BybitScope, Promise<Map<string, BybitInstrument>>>();
 
-  async function loadInstruments(request: BybitRequest, signal?: AbortSignal): Promise<Map<string, BybitInstrument>> {
+  async function loadInstruments(request: BybitRequest, signal: AbortSignal | undefined, scope: BybitScope): Promise<Map<string, BybitInstrument>> {
     const collected = new Map<string, BybitInstrument>();
     let cursor = "";
+    const seen = new Set<string>();
     for (let page = 0; page < maxPages; page += 1) {
       throwIfAborted(signal);
       const params: Record<string, string> = { limit: "1000" };
+      if (scope === "inverse") params.category = "inverse";
       if (cursor) params.cursor = cursor;
       const payload = await request("instruments", params, signal);
       const rawList = parseBybitList<BybitInstrument>(payload);
-      for (const row of filterBybitInstruments(rawList)) collected.set(row.symbol, row);
+      for (const row of rawList.filter((item) => inBybitScope(item, scope))) collected.set(row.symbol, row);
       const rawCursor = (payload as { nextPageCursor?: unknown } | null)?.nextPageCursor;
       const nextCursor = typeof rawCursor === "string" && rawCursor.length > 0 ? rawCursor : null;
-      if (!nextCursor || rawList.length < 1000) break;
+      if (!nextCursor) break;
+      if (seen.has(nextCursor)) throw new Error("Repeated Bybit instrument cursor");
+      if (page === maxPages - 1) throw new Error("Bybit instrument page limit exceeded");
+      seen.add(nextCursor);
       cursor = nextCursor;
     }
     return collected;
   }
 
   return {
-    async getInstruments(request: BybitRequest, signal?: AbortSignal): Promise<Map<string, BybitInstrument>> {
+    async getInstruments(request: BybitRequest, signal?: AbortSignal, scope: BybitScope = "usdt"): Promise<Map<string, BybitInstrument>> {
       const current = now();
+      const state = states.get(scope);
       if (state && state.expiresAt > current) return state.bySymbol;
+      const inflight = inflights.get(scope);
       if (inflight) return inflight;
-      inflight = loadInstruments(request, signal)
+      const pending = loadInstruments(request, signal, scope)
         .then((bySymbol) => {
-          state = { expiresAt: now() + ttlMs, bySymbol };
+          states.set(scope, { expiresAt: now() + ttlMs, bySymbol });
           return bySymbol;
         })
-        .finally(() => { inflight = null; });
-      return inflight;
+        .finally(() => { inflights.delete(scope); });
+      inflights.set(scope, pending);
+      return pending;
     },
-    clear() { state = null; },
+    clear() { states.clear(); },
   };
 }
 
@@ -361,12 +379,12 @@ function stripUsdtSuffix(symbol: string): string {
   return symbol.endsWith("USDT") ? symbol.slice(0, -4) : symbol;
 }
 
-/** Pure universe intersection and normalization: instruments + ONE bulk linear tickers call. */
-export function normalizeBybitFundingRows(instruments: BybitInstrument[], tickersPayload: unknown): CanonicalFundingRateRow[] {
+/** Pure universe intersection and normalization for one category's bulk tickers. */
+export function normalizeBybitFundingRows(instruments: BybitInstrument[], tickersPayload: unknown, scope: BybitScope = "usdt"): CanonicalFundingRateRow[] {
   const tickers = symbolMap(parseBybitList<BybitTicker>(tickersPayload));
   const result: CanonicalFundingRateRow[] = [];
 
-  for (const instrument of filterBybitInstruments(instruments)) {
+  for (const instrument of instruments.filter((item) => inBybitScope(item, scope))) {
     const ticker = tickers.get(instrument.symbol);
     if (!ticker) continue;
     const fundingRate = numberOrNull(ticker.fundingRate);
@@ -375,8 +393,10 @@ export function normalizeBybitFundingRows(instruments: BybitInstrument[], ticker
     const lastPrice = numberOrNull(ticker.lastPrice) ?? markPrice;
     const prevPrice24h = numberOrNull(ticker.prevPrice24h);
     const officialChange = numberOrNull(ticker.price24hPcnt);
-    const openInterest = numberOrZero(ticker.openInterest);
+    const inverse = scope === "inverse";
+    const rawOpenInterest = numberOrZero(ticker.openInterest);
     const openInterestValue = numberOrZero(ticker.openInterestValue);
+    const openInterest = inverse ? (openInterestValue > 0 ? openInterestValue : markPrice > 0 ? rawOpenInterest / markPrice : 0) : rawOpenInterest;
     result.push({
       exchange: "bybit",
       transportMode: "native",
@@ -394,9 +414,9 @@ export function normalizeBybitFundingRows(instruments: BybitInstrument[], ticker
       change24h: officialChange !== null
         ? officialChange * 100
         : prevPrice24h && prevPrice24h !== 0 ? ((lastPrice - prevPrice24h) / prevPrice24h) * 100 : 0,
-      quoteVolume: numberOrZero(ticker.turnover24h),
+      quoteVolume: numberOrZero(inverse ? ticker.volume24h : ticker.turnover24h),
       openInterest,
-      notionalValue: openInterestValue > 0 ? openInterestValue : openInterest * markPrice,
+      notionalValue: inverse ? (rawOpenInterest > 0 ? rawOpenInterest : openInterestValue * markPrice) : openInterestValue > 0 ? openInterestValue : openInterest * markPrice,
       fundingIntervalSeconds: parseBybitFundingIntervalSeconds(instrument.fundingInterval)
         ?? parseBybitFundingIntervalHours(ticker.fundingIntervalHour)
         ?? 8 * 3600,
@@ -430,9 +450,14 @@ const BYBIT_ACTION_DEFAULTS: Partial<Record<BybitAction, Record<string, string>>
   "rpi-orderbook": { limit: "50" },
 };
 
+function resolveBybitCategory(params: Record<string, string>): "linear" | "inverse" {
+  return params.category === "inverse" || (params.category === undefined && params.symbol && getBybitPerpCategory(params.symbol) === "inverse") ? "inverse" : "linear";
+}
+
 export function buildBybitUrl(action: BybitAction, params: Record<string, string> = {}): string {
   const url = new URL(BYBIT_ACTION_PATHS[action], BYBIT_API_ORIGIN);
-  const merged = { ...BYBIT_ACTION_DEFAULTS[action], ...params, category: "linear" };
+  const category = resolveBybitCategory(params);
+  const merged = { ...BYBIT_ACTION_DEFAULTS[action], ...params, category };
   for (const [key, value] of Object.entries(merged)) url.searchParams.set(key, value);
   return url.toString();
 }
@@ -450,9 +475,11 @@ const BYBIT_PROXY_ALLOWED_PARAMS: Record<BybitAction, readonly string[]> = {
   "rpi-orderbook": ["symbol", "limit"],
 };
 
-/** Builds the same-origin proxy URL with exactly the allowlisted params (never category/status). */
+/** Builds the same-origin proxy URL with allowlisted params and the category when inverse. */
 export function buildBybitProxyUrl(action: BybitAction, params: Record<string, string> = {}): string {
   const search = new URLSearchParams({ action });
+  const category = resolveBybitCategory(params);
+  if (category === "inverse") search.set("category", category);
   for (const [key, value] of Object.entries(params)) {
     if (BYBIT_PROXY_ALLOWED_PARAMS[action].includes(key)) search.set(key, value);
   }
@@ -507,13 +534,13 @@ export function createBybitRequest(
 
 export const requestBybit: BybitRequest = createBybitRequest();
 
-/** One bulk linear tickers request intersected with the cached linear-USDT instrument map. */
-export async function fetchBybitCanonicalRates(signal?: AbortSignal, request: BybitRequest = requestBybit) {
+/** One bulk category tickers request intersected with the cached scoped instrument map. */
+export async function fetchBybitCanonicalRates(signal?: AbortSignal, request: BybitRequest = requestBybit, scope: BybitScope = "usdt") {
   const [instruments, tickers] = await Promise.all([
-    bybitInstrumentCache.getInstruments(request, signal),
-    request("tickers", {}, signal),
+    bybitInstrumentCache.getInstruments(request, signal, scope),
+    request("tickers", scope === "inverse" ? { category: "inverse" } : {}, signal),
   ]);
-  return normalizeBybitFundingRows(Array.from(instruments.values()), tickers);
+  return normalizeBybitFundingRows(Array.from(instruments.values()), tickers, scope);
 }
 
 export function normalizeBybitFundingHistory(payload: unknown): CanonicalFundingHistoryPoint[] {
@@ -728,7 +755,7 @@ const INTERVAL_CONFIG: Record<BybitCandleInterval, { api: string; ms: number; ca
   "1w": { api: "W", ms: 7 * 86_400_000, cap: 1_000, pages: 90 },
 };
 
-export function normalizeBybitCandles(payload: unknown, interval: BybitCandleInterval): CanonicalCandlePoint[] {
+export function normalizeBybitCandles(payload: unknown, interval: BybitCandleInterval, inverse = false): CanonicalCandlePoint[] {
   const duration = INTERVAL_CONFIG[interval].ms;
   const deduped = new Map<number, CanonicalCandlePoint>();
   for (const item of parseBybitList<BybitCandleTuple>(payload)) {
@@ -739,8 +766,8 @@ export function normalizeBybitCandles(payload: unknown, interval: BybitCandleInt
       openTime: timestamp,
       closeTime: timestamp + duration - 1,
       open: String(item[1]), high: String(item[2]), low: String(item[3]), close: String(item[4]),
-      volume: String(item[5]),
-      ...(item[6] === undefined ? {} : { quoteVolume: String(item[6]) }),
+      volume: String(inverse ? item[6] ?? "" : item[5]),
+      ...(inverse ? { quoteVolume: String(item[5]) } : item[6] === undefined ? {} : { quoteVolume: String(item[6]) }),
     });
   }
   return Array.from(deduped.values()).sort((a, b) => a.openTime - b.openTime);
@@ -837,7 +864,7 @@ export async function fetchBybitCandles(
       start: String(start),
       end: String(end),
     }, options.signal);
-    const rows = normalizeBybitCandles(payload, interval);
+    const rows = normalizeBybitCandles(payload, interval, getBybitPerpCategory(rawSymbol) === "inverse");
     if (rows.length) fetchedOldest = rows[0].openTime;
     addRows(rows);
     const oldest = rows.length ? rows[0].openTime : Number.POSITIVE_INFINITY;
@@ -856,7 +883,7 @@ export async function fetchBybitCandles(
   return result;
 }
 
-export function normalizeBybitOrderBook(payload: unknown): NormalizedBybitOrderBook {
+export function normalizeBybitOrderBook(payload: unknown, inverse = false): NormalizedBybitOrderBook {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Malformed Bybit order book");
   const object = payload as { a?: unknown; b?: unknown; asks?: unknown; bids?: unknown };
   const parseSide = (side: unknown): NormalizedBybitBookLevel[] => {
@@ -865,7 +892,7 @@ export function normalizeBybitOrderBook(payload: unknown): NormalizedBybitOrderB
       if (!Array.isArray(level)) return [];
       const price = numberOrNull(level[0]);
       const baseQty = numberOrNull(level[1]);
-      return price !== null && price > 0 && baseQty !== null && baseQty >= 0 ? [{ price, baseQty }] : [];
+      return price !== null && price > 0 && baseQty !== null && baseQty >= 0 ? [{ price, baseQty: inverse ? baseQty / price : baseQty }] : [];
     });
   };
   return { asks: parseSide(object.a ?? object.asks), bids: parseSide(object.b ?? object.bids) };
@@ -875,10 +902,10 @@ export function normalizeBybitOrderBook(payload: unknown): NormalizedBybitOrderB
  * Bybit RPI 订单簿（/v5/market/rpi_orderbook）：与普通盘口同为 result.{b,a} 结构，
  * 但每档是 [price, 非RPI数量, RPI数量] 三列，含 RPI 的总数量 = 非RPI + RPI。
  */
-export function normalizeBybitRpiOrderBook(payload: unknown): NormalizedBybitOrderBook {
+export function normalizeBybitRpiOrderBook(payload: unknown, inverse = false): NormalizedBybitOrderBook {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Malformed Bybit RPI order book");
   const object = payload as { a?: unknown; b?: unknown };
-  const toLevel = (level: { price: number; quantity: number }): NormalizedBybitBookLevel => ({ price: level.price, baseQty: level.quantity });
+  const toLevel = (level: { price: number; quantity: number }): NormalizedBybitBookLevel => ({ price: level.price, baseQty: inverse ? level.quantity / level.price : level.quantity });
   return {
     asks: normalizeRpiSplitLevels(object.a, "ask").map(toLevel),
     bids: normalizeRpiSplitLevels(object.b, "bid").map(toLevel),
@@ -901,7 +928,8 @@ export function resolveBybitImpactDepth(mode: "standard" | "max" = "standard"): 
 export async function fetchBybitOrderBook(rawSymbol: string, limit = resolveBybitImpactDepth(), signal?: AbortSignal, request: BybitRequest = requestBybit, bookMode: BookMode = "normal") {
   const action = bookMode === "rpi" ? "rpi-orderbook" : "orderbook";
   const payload = await request(action, { symbol: rawSymbol, limit: String(Math.max(1, Math.min(1000, Math.trunc(limit)))) }, signal);
-  return bookMode === "rpi" ? normalizeBybitRpiOrderBook(payload) : normalizeBybitOrderBook(payload);
+  const inverse = getBybitPerpCategory(rawSymbol) === "inverse";
+  return bookMode === "rpi" ? normalizeBybitRpiOrderBook(payload, inverse) : normalizeBybitOrderBook(payload, inverse);
 }
 
 export function computeBybitBboSpread(bestBid?: number | null, bestAsk?: number | null): number | null {

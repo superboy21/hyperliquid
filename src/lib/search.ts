@@ -38,6 +38,8 @@ import {
   fetchBinanceCoinmOpenInterest,
 } from "./adapters/binance-coinm";
 import { isBinanceCoinmPerpSymbol } from "./binance-coinm-symbol";
+import { BITGET_PERP_CATEGORIES, getBitgetPerpCategory } from "./bitget-perp-category";
+import { getBybitPerpCategory, isBybitUsdcPerpSymbol } from "./bybit-perp-category";
 import {
   fetchGateCanonicalDetail,
   fetchGateSearchRates,
@@ -611,10 +613,14 @@ async function fetchOkxRates(signal?: AbortSignal): Promise<SearchExchangeRate[]
 // ==================== Bitget Rates ====================
 
 export function mapBitgetSearchRate(row: CanonicalFundingRateRow): SearchExchangeRate {
+  const category = getBitgetPerpCategory(row.rawSymbol ?? "");
+  const displaySymbol = category === "COIN-FUTURES" ? `${row.symbol}USD CM 永续`
+    : category === "USDC-FUTURES" ? `${row.symbol}USDC` : undefined;
   return {
     exchange: "Bitget",
     exchangeColor: "teal",
     symbol: row.symbol,
+    ...(displaySymbol ? { displaySymbol } : {}),
     rawSymbol: row.rawSymbol,
     fundingRate: row.fundingRate,
     predictedFundingRate: row.predictedFundingRate ?? null,
@@ -632,18 +638,33 @@ export function mapBitgetSearchRate(row: CanonicalFundingRateRow): SearchExchang
   };
 }
 
-async function fetchBitgetRates(signal?: AbortSignal): Promise<SearchExchangeRate[]> {
-  const rows = await fetchBitgetCanonicalRates(signal);
-  return rows.map(mapBitgetSearchRate);
+export async function fetchBitgetRates(
+  signal?: AbortSignal,
+  fetchCategory: typeof fetchBitgetCanonicalRates = fetchBitgetCanonicalRates,
+): Promise<SearchExchangeRate[]> {
+  throwIfAborted(signal);
+  const results = await Promise.allSettled(BITGET_PERP_CATEGORIES.map((category) => fetchCategory(signal, undefined, category)));
+  throwIfAborted(signal);
+  if (results.every((result) => result.status === "rejected")) {
+    throw new AggregateError(results.map((result) => result.reason), "Bitget market lists failed");
+  }
+  return results.flatMap((result, index) => {
+    if (result.status === "fulfilled") return result.value.map(mapBitgetSearchRate);
+    console.warn(`[Search] Bitget ${BITGET_PERP_CATEGORIES[index]} market list failed:`, result.reason);
+    return [];
+  });
 }
 
 // ==================== Bybit Rates ====================
 
 export function mapBybitSearchRate(row: CanonicalFundingRateRow): SearchExchangeRate {
+  const displaySymbol = getBybitPerpCategory(row.rawSymbol) === "inverse" ? `${row.symbol}USD CM 永续`
+    : isBybitUsdcPerpSymbol(row.rawSymbol) ? `${row.symbol}USDC` : undefined;
   return {
     exchange: "Bybit",
     exchangeColor: "orange",
     symbol: row.symbol,
+    ...(displaySymbol ? { displaySymbol } : {}),
     rawSymbol: row.rawSymbol,
     fundingRate: row.fundingRate,
     predictedFundingRate: row.predictedFundingRate ?? null,
@@ -661,9 +682,25 @@ export function mapBybitSearchRate(row: CanonicalFundingRateRow): SearchExchange
   };
 }
 
-async function fetchBybitRates(signal?: AbortSignal): Promise<SearchExchangeRate[]> {
-  const rows = await fetchBybitCanonicalRates(signal);
-  return rows.map(mapBybitSearchRate);
+export async function fetchBybitRates(
+  signal?: AbortSignal,
+  fetchCategory: typeof fetchBybitCanonicalRates = fetchBybitCanonicalRates,
+): Promise<SearchExchangeRate[]> {
+  throwIfAborted(signal);
+  const [linear, inverse] = await Promise.allSettled([
+    fetchCategory(signal, undefined, "linear"),
+    fetchCategory(signal, undefined, "inverse"),
+  ]);
+  throwIfAborted(signal);
+  if (linear.status === "rejected" && inverse.status === "rejected") {
+    throw new AggregateError([linear.reason, inverse.reason], "Bybit linear and inverse market lists failed");
+  }
+  if (linear.status === "rejected") console.warn("[Search] Bybit linear market list failed:", linear.reason);
+  if (inverse.status === "rejected") console.warn("[Search] Bybit inverse market list failed:", inverse.reason);
+  return [
+    ...(linear.status === "fulfilled" ? linear.value.map(mapBybitSearchRate) : []),
+    ...(inverse.status === "fulfilled" ? inverse.value.map(mapBybitSearchRate) : []),
+  ];
 }
 
 // ==================== Lighter Rates ====================

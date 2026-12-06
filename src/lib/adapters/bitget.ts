@@ -2,6 +2,7 @@ import type { AssetCategory, CanonicalCandlePoint, CanonicalFundingDetail, Canon
 import { isAbortLikeError } from "@/lib/utils/abort";
 import { computeOrderBookImpactDetail, resolvePerpImpactDepth, type OrderBookImpactDetailResult } from "@/lib/order-book-impact";
 import { clampRpiDepth, normalizeRpiSplitLevels, type BookMode } from "@/lib/rpi-book";
+import { getBitgetPerpCategory, type BitgetPerpCategory } from "@/lib/bitget-perp-category";
 
 export type BitgetCandleInterval = "1m" | "5m" | "1h" | "4h" | "1d" | "1w";
 export type BitgetRequestPriority = "interactive" | "normal" | "background";
@@ -411,12 +412,18 @@ const BITGET_ACTION_DEFAULTS: Partial<Record<BitgetAction, Record<string, string
 
 export function buildBitgetUrl(action: BitgetAction, params: Record<string, string> = {}): string {
   const url = new URL(BITGET_ACTION_PATHS[action], BITGET_API_ORIGIN);
-  const merged = { ...BITGET_ACTION_DEFAULTS[action], ...params, category: "USDT-FUTURES" };
+  const category = resolveBitgetRequestCategory(params);
+  const merged = { ...BITGET_ACTION_DEFAULTS[action], ...params, category };
   for (const [key, value] of Object.entries(merged)) url.searchParams.set(key, value);
   return url.toString();
 }
 
-/** Local same-origin proxy route. The route fixes category to USDT-FUTURES. */
+function resolveBitgetRequestCategory(params: Record<string, string>): BitgetPerpCategory {
+  if (params.category === "USDT-FUTURES" || params.category === "USDC-FUTURES" || params.category === "COIN-FUTURES") return params.category;
+  return params.category === undefined && params.symbol ? getBitgetPerpCategory(params.symbol) : "USDT-FUTURES";
+}
+
+/** Local same-origin proxy route. */
 const BITGET_PROXY_PATH = "/api/bitget";
 const BITGET_PROXY_ALLOWED_PARAMS: Record<BitgetAction, readonly string[]> = {
   instruments: ["symbol"],
@@ -435,6 +442,8 @@ export function buildBitgetProxyUrl(action: BitgetAction, params: Record<string,
   for (const [key, value] of Object.entries(params)) {
     if (BITGET_PROXY_ALLOWED_PARAMS[action].includes(key)) search.set(key, value);
   }
+  const category = resolveBitgetRequestCategory(params);
+  if (category !== "USDT-FUTURES" || params.category === "USDT-FUTURES") search.set("category", category);
   return `${BITGET_PROXY_PATH}?${search.toString()}`;
 }
 
@@ -473,11 +482,12 @@ export function createBitgetRequest(
 
 export const requestBitget: BitgetRequest = createBitgetRequest();
 
-export async function fetchBitgetCanonicalRates(signal?: AbortSignal, request: BitgetRequest = requestBitget) {
+export async function fetchBitgetCanonicalRates(signal?: AbortSignal, request: BitgetRequest = requestBitget, category: BitgetPerpCategory = "USDT-FUTURES") {
+  const params: Record<string, string> = category === "USDT-FUTURES" ? {} : { category };
   const [instruments, tickers, funding] = await Promise.all([
-    request("instruments", {}, signal),
-    request("tickers", {}, signal),
-    request("current-fund-rate", {}, signal),
+    request("instruments", params, signal),
+    request("tickers", params, signal),
+    request("current-fund-rate", params, signal),
   ]);
   return normalizeBitgetFundingRows(instruments, tickers, funding);
 }
@@ -669,7 +679,7 @@ export async function fetchBitgetCandles(
   return Array.from(collected.values()).sort((a, b) => a.openTime - b.openTime).slice(-config.cap);
 }
 
-export function normalizeBitgetOrderBook(payload: unknown): NormalizedBitgetOrderBook {
+export function normalizeBitgetOrderBook(payload: unknown, category: BitgetPerpCategory = "USDT-FUTURES"): NormalizedBitgetOrderBook {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Malformed Bitget order book");
   const object = payload as { a?: unknown; b?: unknown; asks?: unknown; bids?: unknown };
   const parseSide = (side: unknown): NormalizedBitgetBookLevel[] => {
@@ -678,7 +688,7 @@ export function normalizeBitgetOrderBook(payload: unknown): NormalizedBitgetOrde
       if (!Array.isArray(level)) return [];
       const price = numberOrNull(level[0]);
       const baseQty = numberOrNull(level[1]);
-      return price !== null && price > 0 && baseQty !== null && baseQty >= 0 ? [{ price, baseQty }] : [];
+      return price !== null && price > 0 && baseQty !== null && baseQty >= 0 ? [{ price, baseQty: category === "COIN-FUTURES" ? baseQty / price : baseQty }] : [];
     });
   };
   return { asks: parseSide(object.a ?? object.asks), bids: parseSide(object.b ?? object.bids) };
@@ -689,10 +699,10 @@ export function normalizeBitgetOrderBook(payload: unknown): NormalizedBitgetOrde
  * （scheduler 已 unwrap envelope），但每档是 [price, 非RPI数量, RPI数量] 三列，
  * 含 RPI 的总数量 = 非RPI + RPI。
  */
-export function normalizeBitgetRpiOrderBook(payload: unknown): NormalizedBitgetOrderBook {
+export function normalizeBitgetRpiOrderBook(payload: unknown, category: BitgetPerpCategory = "USDT-FUTURES"): NormalizedBitgetOrderBook {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Malformed Bitget RPI order book");
   const object = payload as { a?: unknown; b?: unknown };
-  const toLevel = (level: { price: number; quantity: number }): NormalizedBitgetBookLevel => ({ price: level.price, baseQty: level.quantity });
+  const toLevel = (level: { price: number; quantity: number }): NormalizedBitgetBookLevel => ({ price: level.price, baseQty: category === "COIN-FUTURES" ? level.quantity / level.price : level.quantity });
   return {
     asks: normalizeRpiSplitLevels(object.a, "ask").map(toLevel),
     bids: normalizeRpiSplitLevels(object.b, "bid").map(toLevel),
@@ -702,7 +712,8 @@ export function normalizeBitgetRpiOrderBook(payload: unknown): NormalizedBitgetO
 export async function fetchBitgetOrderBook(rawSymbol: string, limit = resolvePerpImpactDepth("Bitget"), signal?: AbortSignal, request: BitgetRequest = requestBitget, bookMode: BookMode = "normal") {
   const action = bookMode === "rpi" ? "rpi-orderbook" : "orderbook";
   const payload = await request(action, { symbol: rawSymbol, limit: String(Math.max(1, Math.min(1000, Math.trunc(limit)))) }, signal);
-  return bookMode === "rpi" ? normalizeBitgetRpiOrderBook(payload) : normalizeBitgetOrderBook(payload);
+  const category = getBitgetPerpCategory(rawSymbol);
+  return bookMode === "rpi" ? normalizeBitgetRpiOrderBook(payload, category) : normalizeBitgetOrderBook(payload, category);
 }
 
 export function computeBitgetBboSpread(bestBid?: number | null, bestAsk?: number | null): number | null {

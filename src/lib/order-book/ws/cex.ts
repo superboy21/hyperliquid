@@ -2,6 +2,8 @@ import { BookError } from "../types";
 import type { BookErrorCode, BookFrame, BookSocket, BookTarget, BookWsOptions } from "../types";
 import { baseQuantity, getBookQuantityMultiplier, getBookQuantityUnit, isBinanceCoinmPerp, type QuantityUnit } from "../metadata";
 import { fetchOrderBookRest } from "../rest";
+import { getBitgetPerpCategory } from "../../bitget-perp-category";
+import { getBybitPerpCategory } from "../../bybit-perp-category";
 
 type Side = "bids" | "asks";
 type Level = { price: number; quantity: number };
@@ -38,8 +40,8 @@ function config(target: BookTarget, mode: "normal" | "rpi") {
       if (target.kind === "spot") return { url: `wss://stream.binance.com:9443/ws/${symbol.toLowerCase()}@depth5@100ms`, route: `${symbol.toLowerCase()}@depth5@100ms`, venue: "binance" as const };
       return { url: `wss://fstream.binance.com/public/ws/${symbol.toLowerCase()}@depth5@100ms`, route: `${symbol.toLowerCase()}@depth5@100ms`, venue: "binance" as const };
     case "Bybit":
-      if (mode === "rpi") return { url: `wss://stream.bybit.com/v5/public/${target.kind === "spot" ? "spot" : "linear"}`, route: `orderbook.rpi.${symbol}`, venue: "bybit" as const };
-      return { url: `wss://stream.bybit.com/v5/public/${target.kind === "spot" ? "spot" : "linear"}`, route: `orderbook.50.${symbol}`, venue: "bybit" as const };
+      if (mode === "rpi") return { url: `wss://stream.bybit.com/v5/public/${target.kind === "spot" ? "spot" : getBybitPerpCategory(symbol)}`, route: `orderbook.rpi.${symbol}`, venue: "bybit" as const };
+      return { url: `wss://stream.bybit.com/v5/public/${target.kind === "spot" ? "spot" : getBybitPerpCategory(symbol)}`, route: `orderbook.50.${symbol}`, venue: "bybit" as const };
     case "OKX":
       return { url: "wss://ws.okx.com:8443/ws/v5/public", route: mode === "rpi" ? `books-rpi:${symbol}` : `books5:${symbol}`, venue: "okx" as const };
     case "Bitget":
@@ -72,6 +74,13 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
   const bufferedRpi: MessageRecord[] = [];
   let previousRpiUpdate: number | null = null;
   let rpiSeedSequence: number | null = null;
+  const bitgetInstType = target.kind === "spot" ? "spot" : getBitgetPerpCategory(target.rawSymbol).toLowerCase();
+  if (target.exchange === "Bitget" && target.kind === "perp" && bitgetInstType === "coin-futures") {
+    unit = { factor: 1, inverse: true };
+  }
+  if (target.exchange === "Bybit" && target.kind === "perp" && getBybitPerpCategory(target.rawSymbol) === "inverse") {
+    unit = { factor: 1, inverse: true };
+  }
   const active = () => !stopped && !controller.signal.aborted;
 
   const cleanup = () => {
@@ -210,7 +219,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
         if (!active() || !socket) return;
         if (venue === "bybit") socket.send(JSON.stringify({ op: "subscribe", args: [route] }));
         if (venue === "okx") socket.send(JSON.stringify({ op: "subscribe", args: [{ channel: mode === "rpi" ? "books-rpi" : "books5", instId: target.rawSymbol }] }));
-        if (venue === "bitget") socket.send(JSON.stringify({ op: "subscribe", args: [{ instType: target.kind === "spot" ? "spot" : "usdt-futures", topic: mode === "rpi" ? "rpi-books5" : "books5", symbol: target.rawSymbol }] }));
+        if (venue === "bitget") socket.send(JSON.stringify({ op: "subscribe", args: [{ instType: bitgetInstType, topic: mode === "rpi" ? "rpi-books5" : "books5", symbol: target.rawSymbol }] }));
         if (venue === "binance" && mode === "rpi") void seedBinanceRpi();
         const intervalMs = venue === "bybit" ? 20_000 : 30_000;
         heartbeat = setInterval(() => {
@@ -297,7 +306,7 @@ export function openCexBookWs(target: BookTarget, options: BookWsOptions, depend
           const arg = object(field(msg, "arg"));
           if (field(arg, "topic") !== (mode === "rpi" ? "rpi-books5" : "books5")
             || field(arg, "symbol") !== target.rawSymbol
-            || field(arg, "instType") !== (target.kind === "spot" ? "spot" : "usdt-futures")) return;
+            || field(arg, "instType") !== bitgetInstType) return;
           const rows = array(field(msg, "data")); data = object(rows?.[0] ?? field(msg, "data"));
           if (!data) return;
           bids = array(field(data, "b")); asks = array(field(data, "a")); snapshot = true; timestamp = field(data, "ts");

@@ -34,6 +34,8 @@ import type { BookTarget } from "@/lib/order-book/types";
 import { useLiveOrderBook } from "@/hooks/use-live-order-book";
 import { fetchOfficialPremium, prefetchOfficialPremiumContext } from "@/lib/official-premium";
 import { isBinanceCoinmPerpSymbol } from "@/lib/binance-coinm-symbol";
+import { getBitgetPerpCategory } from "@/lib/bitget-perp-category";
+import { getBybitPerpCategory } from "@/lib/bybit-perp-category";
 import { fetchKrakenPremiumSnapshot } from "@/lib/adapters/kraken-premium";
 import { DETAIL_LANE_PROFILE } from "@/lib/search-detail-lanes";
 import { getSearchIntervalMs, type SearchCandleResult, type SearchChartInterval } from "@/lib/search-candles";
@@ -43,6 +45,7 @@ import type { CombinationWeights } from "@/lib/combo-weighting";
 import {
   DEFAULT_SPOT_QUOTE_FILTER,
   EMPTY_SELECTION,
+  PERP_SETTLEMENT_FILTERS,
   SPOT_QUOTE_FILTERS,
   asPerpMarket,
   asSpotMarket,
@@ -71,6 +74,7 @@ import {
   type OrderedSelection,
   type SpotContainingCombinationResult,
   type SpotQuoteFilter,
+  type PerpSettlementFilter,
   type MarketKindFilter,
   type StrategyDraftSettings,
   type StrategyLegFunding,
@@ -131,8 +135,99 @@ const QUOTE_LABELS: Record<SpotQuoteFilter, string> = {
   U: "U",
   USD1: "USD1",
   USD: "USD",
-  all: "全部",
 };
+
+const SETTLEMENT_LABELS: Record<PerpSettlementFilter, string> = {
+  USDT: "USDT",
+  USD: "USD",
+  USD1: "USD1",
+  "coin-m": "币本位",
+};
+
+function CurrencyPicker<T extends string>({ id, label, emptyHint, options, labels, selected, onChange }: {
+  id: string;
+  label: string;
+  emptyHint: string;
+  options: readonly T[];
+  labels: Record<T, string>;
+  selected: readonly T[];
+  onChange: (values: T[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open]);
+
+  const allSelected = options.every((value) => selected.includes(value));
+  const summary = selected.length === 0 ? "未选择" : allSelected
+    ? "已全选" : selected.map((value) => labels[value]).join("、");
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative shrink-0"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          setOpen(false);
+          buttonRef.current?.focus();
+        }
+      }}
+    >
+      <span id={`${id}-label`} className="mb-1 block text-[11px] font-medium text-gray-400">{label}</span>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-labelledby={`${id}-label ${id}-summary`}
+        aria-expanded={open}
+        aria-controls={`${id}-options`}
+        onClick={() => setOpen((value) => !value)}
+        className="flex h-[44px] w-full min-w-28 items-center justify-between gap-3 rounded-lg border border-gray-700 bg-gray-900 px-3 text-left text-sm font-medium text-gray-200 transition-colors hover:border-gray-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 sm:w-auto"
+      >
+        <span id={`${id}-summary`}>{summary}</span><span aria-hidden="true" className="text-gray-500">▾</span>
+      </button>
+      {open && (
+        <div id={`${id}-options`} role="group" aria-label={`选择${label}`} className="absolute left-0 z-30 mt-1 w-48 rounded-lg border border-gray-700 bg-gray-900 p-2 shadow-xl">
+          <div className="mb-1 flex gap-1">
+            <button
+              type="button"
+              onClick={() => { if (!allSelected) onChange([...options]); }}
+              className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-violet-300 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+            >全选</button>
+            <button
+              type="button"
+              onClick={() => { if (selected.length > 0) onChange([]); }}
+              className="flex-1 rounded-md px-2 py-1.5 text-xs font-medium text-violet-300 hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+            >全不选</button>
+          </div>
+          {options.map((value) => (
+            <label key={value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm text-gray-200 hover:bg-gray-800">
+              <input
+                type="checkbox"
+                checked={selected.includes(value)}
+                onChange={() => onChange(options.filter((option) => option === value ? !selected.includes(option) : selected.includes(option)))}
+                className="accent-violet-500"
+              />
+              {labels[value]}
+            </label>
+          ))}
+          <p className="border-t border-gray-800 px-2 pt-2 text-xs text-gray-500">{emptyHint}</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const ALL_EXCHANGES: ArbitrageExchange[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 
@@ -164,7 +259,9 @@ function hasFixedUsdFundingNotional(market: ArbitrageMarket): boolean {
   if (market.kind !== "perp") return false;
   const { exchange, rawSymbol } = market.source;
   return (exchange === "OKX" && rawSymbol?.endsWith("-USD-SWAP") === true)
-    || (exchange === "Binance" && isBinanceCoinmPerpSymbol(rawSymbol));
+    || (exchange === "Binance" && isBinanceCoinmPerpSymbol(rawSymbol))
+    || (exchange === "Bitget" && getBitgetPerpCategory(rawSymbol ?? "") === "COIN-FUTURES")
+    || (exchange === "Bybit" && getBybitPerpCategory(rawSymbol ?? "") === "inverse");
 }
 
 /** Pair identity used to scope combined-book preferences and payload checks. */
@@ -360,7 +457,8 @@ function filterSingleSpot(result: SpotCandleResult, range: ArbitrageChartRange):
 export default function SpotPerpArbitrageController() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [spotQuote, setSpotQuote] = useState<SpotQuoteFilter>(DEFAULT_SPOT_QUOTE_FILTER);
+  const [spotQuotes, setSpotQuotes] = useState<SpotQuoteFilter[]>([DEFAULT_SPOT_QUOTE_FILTER]);
+  const [perpSettlement, setPerpSettlement] = useState<PerpSettlementFilter[]>(["USDT", "USD"]);
   const [marketFilter, setMarketFilter] = useState<MarketKindFilter>("all");
   const [selectedExchanges, setSelectedExchanges] = useState<ReadonlySet<ArbitrageExchange>>(new Set());
   const [universe, setUniverse] = useState<ArbitrageMarket[]>([]);
@@ -500,11 +598,11 @@ export default function SpotPerpArbitrageController() {
     setChartError(null);
     setChartRange("1y");
     setExactTimeSelection(null);
-  }, [query, spotQuote, marketFilter, selectedExchanges]);
+  }, [query, spotQuotes, perpSettlement, marketFilter, selectedExchanges]);
 
   const searchResult = useMemo(
-    () => searchArbitrageMarkets(universe, debouncedQuery, spotQuote, marketFilter, selectedExchanges),
-    [debouncedQuery, spotQuote, marketFilter, selectedExchanges, universe],
+    () => searchArbitrageMarkets(universe, debouncedQuery, spotQuotes, marketFilter, selectedExchanges, perpSettlement),
+    [debouncedQuery, spotQuotes, perpSettlement, marketFilter, selectedExchanges, universe],
   );
   const querySettled = query === debouncedQuery;
   const validSearch = querySettled && (searchResult.query.kind === "normal" || searchResult.query.kind === "combo");
@@ -512,7 +610,7 @@ export default function SpotPerpArbitrageController() {
     () => searchResult.markets.map((market) => String(marketId(market))).join("|"),
     [searchResult.markets],
   );
-  const oiResultContract = `${query}\u0000${debouncedQuery}\u0000${spotQuote}\u0000${validSearch ? "valid" : "inactive"}\u0000${resultKey}`;
+  const oiResultContract = `${query}\u0000${debouncedQuery}\u0000${spotQuotes.join(",")}\u0000${perpSettlement.join(",")}\u0000${validSearch ? "valid" : "inactive"}\u0000${resultKey}`;
 
   useEffect(() => {
     oiAbortRef.current?.abort();
@@ -1451,13 +1549,13 @@ export default function SpotPerpArbitrageController() {
   };
 
   const queryStatus = (() => {
-    if (!query.trim()) return "输入币种或关键词开始搜索；使用 BTC-ETH 或 BTC/USDT 可进入双腿模式。";
+    if (!query.trim()) return "在关键词前加 = 可精确搜索，例如 =ETH；输入 =ETH/=BTC 查找两组市场，再选两条腿计算比率。";
     if (!querySettled) return "正在筛选现货与永续市场…";
-    if (searchResult.query.kind === "invalid") return "组合查询只能包含一个 “-” 或 “/”，且左右两侧都要有关键词，例如 BTC-ETH 或 BTC/USDT。";
+    if (searchResult.query.kind === "invalid") return "请输入有效关键词：= 后必须有内容；组合查询用一个 “-” 或 “/” 分隔两个关键词，例如 =ETH/=BTC。";
     if (perpUniverseState === "loading" || spotUniverseState === "loading") return "市场列表仍在后台加载，结果会自动补充。";
     if (searchResult.markets.length === 0) return marketFilter !== "all"
-      ? `没有找到与“${query.trim()}”匹配的${marketFilter === "spot" ? "现货" : "永续"}市场，请尝试其他关键词、切换只看模式或调整交易所选择。`
-      : `没有找到与“${query.trim()}”匹配的市场，请尝试币种简称、调整现货报价币或交易所选择。`;
+      ? `没有找到与“${query.trim()}”匹配的${marketFilter === "spot" ? "现货" : "永续"}市场，请尝试其他关键词或调整市场类型、报价币、结算币和交易所选择。`
+      : `没有找到与“${query.trim()}”匹配的市场，请尝试币种简称或调整报价币、结算币和交易所选择。`;
     return null;
   })();
 
@@ -1471,16 +1569,8 @@ export default function SpotPerpArbitrageController() {
     <div className="space-y-4">
       <section className="rounded-lg border border-gray-700 bg-gray-800/70 p-3 sm:p-4" aria-label="套利市场搜索">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-          <label className="flex shrink-0 flex-col gap-1 text-[11px] font-medium text-gray-400">
-            现货报价币
-            <select
-              value={spotQuote}
-              onChange={(event) => setSpotQuote(event.target.value as SpotQuoteFilter)}
-              className="h-[44px] min-w-28 rounded-lg border border-gray-700 bg-gray-900 px-3 text-sm font-medium text-gray-200 outline-none transition-colors hover:border-gray-600 focus:border-violet-500 focus:ring-1 focus:ring-violet-500"
-            >
-              {SPOT_QUOTE_FILTERS.map((value) => <option key={value} value={value}>{QUOTE_LABELS[value]}</option>)}
-            </select>
-          </label>
+          <CurrencyPicker id="spot-quote" label="现货报价币" emptyHint="未选择时不显示现货" options={SPOT_QUOTE_FILTERS} labels={QUOTE_LABELS} selected={spotQuotes} onChange={setSpotQuotes} />
+          <CurrencyPicker id="perp-settlement" label="永续结算币" emptyHint="未选择时不显示永续" options={PERP_SETTLEMENT_FILTERS} labels={SETTLEMENT_LABELS} selected={perpSettlement} onChange={setPerpSettlement} />
           <div className="min-w-0 flex-1">
             <label htmlFor="arbitrage-market-search" className="sr-only">搜索现货与永续市场</label>
             <div className="relative">
@@ -1490,7 +1580,7 @@ export default function SpotPerpArbitrageController() {
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索 BTC；或输入 BTC-ETH、BTC/USDT 选择两条腿"
+                placeholder="搜索 ETH；精确搜索 =ETH；比率组合 =ETH/=BTC"
                 className="h-[44px] w-full rounded-lg border border-gray-700 bg-gray-900 pl-10 pr-10 text-sm text-white placeholder:text-gray-600 outline-none transition-colors focus:border-violet-500 focus:ring-1 focus:ring-violet-500"
               />
               {query && <button type="button" onClick={() => setQuery("")} aria-label="清空搜索" className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-gray-500 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">✕</button>}

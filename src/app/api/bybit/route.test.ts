@@ -26,6 +26,31 @@ describe("Bybit proxy contract", () => {
     proxyWait = undefined;
   });
 
+  test("isolates category caches and forwards encoded cursors", async () => {
+    proxyCalls.length = 0;
+    expect((await GET(request("action=instruments"))).status).toBe(200);
+    expect((await GET(request("action=instruments&category=inverse"))).status).toBe(200);
+    expect((await GET(request("action=instruments&category=inverse"))).status).toBe(200);
+    expect(proxyCalls.map((call) => call.url.searchParams.get("category"))).toEqual(["linear", "inverse"]);
+    const cursor = "first%3DAAVEUSD%26last%3DAVAXUSD";
+    expect((await GET(request(`action=instruments&category=inverse&cursor=${encodeURIComponent(cursor)}`))).status).toBe(200);
+    expect(proxyCalls[2].url.searchParams.get("cursor")).toBe(cursor);
+    expect((await GET(request("action=tickers&category=inverse&category=linear"))).status).toBe(400);
+  });
+
+  test("rejects invalid cursors and inverse delivery symbols but accepts inverse perpetuals", async () => {
+    for (const cursor of ["bad:cursor", "bad!cursor", "bad%xx", "bad%"]) {
+      expect((await GET(request(`action=instruments&cursor=${encodeURIComponent(cursor)}`))).status).toBe(400);
+    }
+    const cursor = "first%3D0GUSDT%26last%3D1000000MOGUSDT";
+    expect((await GET(request(`action=instruments&cursor=${encodeURIComponent(cursor)}`))).status).toBe(200);
+    for (const symbol of ["BTCUSD123", "BTCUSDT", "BTCPERP"]) {
+      expect((await GET(request(`action=kline&category=inverse&symbol=${symbol}&interval=60`))).status).toBe(400);
+    }
+    expect((await GET(request("action=kline&category=inverse&symbol=BTCUSD&interval=60"))).status).toBe(200);
+    expect(proxyCalls.at(-1)?.url.searchParams.get("category")).toBe("inverse");
+  });
+
   test("maps only the fixed Phase 1 actions", () => {
     expect([
       "instruments", "tickers", "funding-history", "kline", "orderbook",

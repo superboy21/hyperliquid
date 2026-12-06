@@ -220,15 +220,15 @@ describe("Bybit instrument metadata cache", () => {
     expect(calls).toHaveLength(6);
   });
 
-  test("stops pagination when a page is not full", async () => {
+  test("follows cursor even when a page is not full", async () => {
     let calls = 0;
     const cache = createBybitInstrumentCache();
-    const request: BybitRequest = async () => {
+    const request: BybitRequest = async (_action, params) => {
       calls += 1;
-      return { list: [{ symbol: "BTCUSDT", contractType: "LinearPerpetual", status: "Trading", settleCoin: "USDT" }], nextPageCursor: "page-2" };
+      return { list: [{ symbol: "BTCUSDT", contractType: "LinearPerpetual", status: "Trading", settleCoin: "USDT" }], nextPageCursor: params.cursor ? "" : "page-2" };
     };
     await cache.getInstruments(request);
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
   });
 
   test("reuses an in-flight load for concurrent callers", async () => {

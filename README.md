@@ -99,7 +99,7 @@ Hyperliquid 资金费率监控主组件，包含：
 现货双面板图表（共享组件，位于 `src/components/spot-perp-arbitrage/`）：上方为 K 线，下方可切换报价币成交额或基础币成交量；现货图表不包含资金费率。该组件由 `/search` 的选中现货市场来源图表复用。独立的 `/spotsearch` 页面及其 `SpotMarketSearch` 控制器已移除；现货列表、K 线、订单簿与 Impact 计算继续由共享数据层（`/api/spot/[exchange]`、`src/lib/spot-*`）提供。
 
 ### SpotPerpArbitrageController.tsx
-`/search` 是仅用于市场分析的七交易所 Spot+Perp 统一搜索页。现货默认筛选 `USDT`，可切换 `USDC`、`U`、`USD1`、`USD` 或全部；普通查询可选择单市场并复用来源图表。紧凑语法 `A-B`/`A/B` 分别生成价差/比率，点击顺序确定第一、第二腿；其中 `BTC/USDT` 明确按 BTC 与 USDT 两项的比率查询解析，而不是精确现货交易对查询。
+`/search` 是仅用于市场分析的跨交易所现货与永续统一搜索页。「现货报价币」默认选中 `USDT`，可同时勾选 `USDT`、`USDC`、`U`、`USD1`、`USD`，也可点击「全选」；不勾选时不显示现货。「永续结算币」可同时勾选 `USDT`、`USD`、`USD1` 和「币本位」，默认勾选 `USDT` 和 `USD`；点击「全选」也会显示未归类的永续，不勾选时不显示永续。`USD` 分类包含原 USDC 永续、Kraken USD 永续和 OKX UM X 合约。两个筛选器都有「全选」和「全不选」按钮，分别只影响现货和永续。普通查询可选择单市场并复用来源图表。关键词前加 `=` 可精确匹配币种代码或完整市场标识，不加 `=` 仍按原方式模糊搜索。`A-B` 和 `A/B` 分别用于价差和比率组合，左右关键词可独立使用 `=`。例如 `=ETH/=BTC` 只匹配 ETH 和 BTC 的市场，再按点击顺序选第一、第二腿。`BTC/USDT` 仍解析为比率查询，不是精确现货交易对查询。
 
 页面还提供 Impact 策略推荐（`寻找策略`）：基于 Impact 买入/卖出执行价枚举所有启用市场的跨市场组合，默认展示套利空间区间内的前五名；策略模式下结果表支持逐市场勾选参与并即时重排，点击推荐行会在结果表上方打开 A 买入/B 卖出的组合图，默认为 `A / B Ratio`，可通过标题旁按钮切换为 `A − B Spread`，再次点击同一推荐即关闭图表。
 
@@ -219,7 +219,7 @@ HIP-3 市场由 API 动态发现，不设硬编码列表；当前启用的 dex �
 
 ### Aster 现货与永续
 
-在 `/search` 选择 **Aster** 后搜索币种或股票代码。永续取自 `fapi.asterdex.com` 的 `exchangeInfo`（仅 `PERPETUAL` 且 `TRADING`），保留真实报价币（USDT、USD1、USDC、U）；股票类合约同样展示，资产类别为「股票/指数」，标签带「股票」。现货取自 `sapi.asterdex.com`（USDT、USD1 等）；查看 USD1 现货时把现货报价筛选切到 **USD1** 或 **全部**。`/funding` 不变。
+在 `/search` 选择 **Aster** 后搜索币种或股票代码。永续取自 `fapi.asterdex.com` 的 `exchangeInfo`（仅 `PERPETUAL` 且 `TRADING`），保留真实报价币（USDT、USD1、USDC、U）；股票类合约同样展示，资产类别为「股票/指数」，标签带「股票」。现货取自 `sapi.asterdex.com`（USDT、USD1 等）；查看 USD1 现货时，在「现货报价币」中勾选 **USD1**，或点击 **全选**。`/funding` 不变。
 
 - 资金费率周期按 `fundingInfo` 逐合约读取（1/2/4/8 小时混合），缺失按 8 小时。
 - 持仓量不在批量接口中，搜索命中后按合约逐个补齐（最多 80 个，6 并发）。
@@ -343,9 +343,16 @@ RPI（Retail Price Improvement）订单是改进散户成交价的特殊挂单�
 
 Bitget Reality Protocol 股票代币（rToken，如 RAAPLUSDT）的订单经券商路由至美股撮合。现货列表通过全量 instruments 的 `isReality` 标记识别 rToken（1 小时缓存）。UTC 周一至周五仍优先使用 ticker BBO（锚定美股盘口），缺少 ticker BBO 时保留既有 orderbook fallback；UTC 周六、周日则 Top 与 Impact 专用 Bitget 公共 V3 `GET /api/v3/market/orderbook?category=SPOT&symbol=...&limit=...`，解析 `data.b` / `data.a`，失败、空或缺少可用两侧时严格不回退 ticker BBO、RPI 或旧 V2 orderbook。该 V3 公共盘口不是经过认证的 Reality canonical depth，不能据此宣称券商路由的真实可成交深度；安全最大请求深度为 150 档。
 
+### Bybit USDC 与币本位永续
+
+`/search` 的 Bybit 列表包含交易中的 USDT、USDC 线性永续及反向永续，不纳入到期交割。以 BTC 为例，`BTCUSDT`、`BTCPERP`（显示 `BTCUSDC`）和 `BTCUSD`（显示 `BTCUSD CM 永续`）独立列出。USDC 永续归入「USD」，反向永续归入「币本位」，后者需手动勾选。`/funding` 仍只纳入 Bybit USDT 永续。
+
+反向永续的持仓价值按 USD 面值取值，K 线保留基础币成交量与 USD 成交额，普通和 RPI 盘口按每档价格将 USD 数量换算为基础币数量。反向溢价指数 K 线可用时直接取自 Bybit V5 接口（当前官方文档仅列线性类别）。
+
 ### Bitget V3 UTA
 
-- 市场范围限定为 `category=USDT-FUTURES` 中状态为 `online`、类型为 `perpetual` 的 USDT 永续合约。
+- `/search` 支持 `USDT-FUTURES`、`USDC-FUTURES` 和 `COIN-FUTURES` 中状态为 `online`、类型为 `perpetual` 的合约，不纳入到期交割。以 BTC 为例，`BTCUSDT`、`BTCPERP`（USDC）、`BTCUSD_CM`（币本位）分别显示，也可直接搜原始 ID。「永续结算币」的 `USD` 包含 Bitget USDC 永续，「币本位」包含 Bitget CM 永续。`/funding` 仍只纳入 Bitget USDT 永续。
+- CM 的普通和 RPI 盘口（REST/WS）按每档价格将 USD 数量换算为基础币数量，供价差和 Impact 计算。
 - `/api/bitget` 仅允许映射到 `/api/v3/market/instruments`、`tickers`、`current-fund-rate`、`history-fund-rate`、`candles`、`history-candles`、`orderbook` 和 `rpi-orderbook` 的公开操作，并校验参数后由服务端代理转发；成功时返回完整 `{code,msg,data}` 包络，与直连调度器的解析契约一致。
 - `src/lib/adapters/bitget.ts` 将列表、历史资金费率、K 线和订单簿统一为项目的标准数据结构；显示名称与请求所需的原始 `rawSymbol` 分开保存。
 - 资金结算周期不是固定值：适配器读取每个合约的实际 1、2、4 或 8 小时间隔，并据此计算周期费率与年化值。

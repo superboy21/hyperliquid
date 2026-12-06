@@ -2,11 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { proxyFetch } from "@/lib/utils/proxy";
 import { proxyFailureResponse, retryAfterHeaders } from "@/lib/utils/proxy-error";
 import { InflightJsonCache } from "@/lib/utils/inflight-json-cache";
+import { getBitgetPerpCategory } from "@/lib/bitget-perp-category";
 
 const API_BASE = "https://api.bitget.com";
 const TIMEOUT_MS = 10_000;
 const MAX_HISTORY_WINDOW_MS = 90 * 24 * 60 * 60 * 1000;
 const SYMBOL_RE = /^[A-Z0-9]{1,40}$/;
+const CM_SYMBOL_RE = /^(?=.{1,40}$)[A-Z0-9]+USD_CM$/;
+const CATEGORIES = new Set(["USDT-FUTURES", "USDC-FUTURES", "COIN-FUTURES"]);
 const INTERVALS = new Set(["1m", "3m", "5m", "15m", "30m", "1H", "4H", "6H", "12H", "1D", "1Dutc", "1Wutc"]);
 const CANDLE_TYPES = new Set(["market", "mark", "index", "premium"]);
 type ActionSpec = { path: string; allowed: readonly string[]; required: readonly string[] };
@@ -57,7 +60,7 @@ export function bitgetActionPath(action: string): string | null {
 }
 
 function canonicalBitgetKey(action: string, spec: ActionSpec, values: Record<string, string | null>): string {
-  return JSON.stringify(["bitget", action, spec.allowed.map((key) => [key, values[key] ?? null])]);
+  return JSON.stringify(["bitget", action, values.category, spec.allowed.map((key) => [key, values[key] ?? null])]);
 }
 function bitgetCachePolicy(action: string, symbol: string | null): { cache: InflightJsonCache; ttlMs: number } | null {
   if (action === "instruments" && symbol === null) return { cache: bitgetCache, ttlMs: CACHE_TTL_MS };
@@ -118,12 +121,16 @@ export async function GET(request: NextRequest) {
   const spec = action && Object.prototype.hasOwnProperty.call(ACTIONS, action) ? ACTIONS[action] : undefined;
   if (!spec) return badRequest("Unknown or missing action");
   const actionName = action as string;
-  const allowed = new Set(["action", ...spec.allowed]);
+  const allowed = new Set(["action", "category", ...spec.allowed]);
   for (const key of params.keys()) if (!allowed.has(key) || params.getAll(key).length !== 1) return badRequest("Unknown or repeated parameter");
   for (const key of spec.required) if (!params.get(key)) return badRequest(`Missing required parameter: ${key}`);
 
   const symbol = params.get("symbol");
-  if (symbol !== null && !SYMBOL_RE.test(symbol)) return badRequest("Invalid symbol");
+  if (symbol !== null && !SYMBOL_RE.test(symbol) && !CM_SYMBOL_RE.test(symbol)) return badRequest("Invalid symbol");
+  const category = params.get("category") ?? (symbol ? getBitgetPerpCategory(symbol) : "USDT-FUTURES");
+  if (!CATEGORIES.has(category)) return badRequest("Invalid category");
+  if (symbol && CM_SYMBOL_RE.test(symbol) && category !== "COIN-FUTURES") return badRequest("Invalid category for symbol");
+  if (symbol && params.has("category") && category !== "USDT-FUTURES" && getBitgetPerpCategory(symbol) !== category) return badRequest("Invalid category for symbol");
   const interval = params.get("interval");
   if (interval !== null && !INTERVALS.has(interval)) return badRequest("Invalid interval");
   const type = params.get("type") ?? (actionName.includes("candles") ? "market" : null);
@@ -140,8 +147,8 @@ export async function GET(request: NextRequest) {
   if (actionName === "history-candles" && startTime && endTime && Number(endTime) - Number(startTime) > MAX_HISTORY_WINDOW_MS) return badRequest("History window exceeds 90 days");
 
   const upstream = new URL(spec.path, API_BASE);
-  upstream.searchParams.set("category", "USDT-FUTURES");
-  const values: Record<string, string | null> = {};
+  upstream.searchParams.set("category", category);
+  const values: Record<string, string | null> = { category };
   for (const key of spec.allowed) {
     const value = key === "cursor" ? cursor : key === "limit" ? limit : key === "type" ? type : params.get(key);
     values[key] = value;
