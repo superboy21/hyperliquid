@@ -189,7 +189,67 @@ describe("Star 50 estimate and comparisons", () => {
     expect(s.navFallback).toBe(true);
     expect(s.expectedNavDate).toBe("2026-12-05");
     expect(s.anchorTargetAt).toBe(fridayAnchor);
+    expect(s.appliedIndexPct).toBe(0);
     expect(s.estimatedNav).not.toBeNull();
+  });
+
+  test("applies Monday's return to Friday NAV with Friday's FX anchor", () => {
+    const fridayAnchor = at("2026-12-04T16:00:00Z");
+    for (const monday of [at("2026-12-07T02:02:00Z"), at("2026-12-07T16:20:00Z")]) {
+      const s = buildStar50Snapshot(inputs({
+        nav: [{ ...nav, date: "2026-12-04" }],
+        fx: { price: 7.07, at: monday },
+        fxAnchors: [{ price: 7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+        index: { price: 1530, previousClose: 1500, at: monday < at("2026-12-07T07:00:00Z") ? monday - 10_000 : at("2026-12-07T07:00:00Z") },
+      }), monday);
+      expect(s.navFallback).toBe(true);
+      expect(s.anchorTargetAt).toBe(fridayAnchor);
+      expect(s.index?.status).toBe(monday < at("2026-12-07T07:00:00Z") ? "current" : "closed");
+      expect(s.issues).toEqual([]);
+      expect(s.appliedIndexPct).toBeCloseTo(2, 8);
+      expect(s.estimatedNav).toBeCloseTo(estimate, 8);
+    }
+  });
+
+  test("does not apply a stale Monday quote or bypass FX validity", () => {
+    const monday = at("2026-12-07T02:02:00Z");
+    const fridayAnchor = at("2026-12-04T16:00:00Z");
+    const base = inputs({
+      nav: [{ ...nav, date: "2026-12-04" }],
+      fx: { price: 7.07, at: monday },
+      fxAnchors: [{ price: 7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+      index: { price: 1530, previousClose: 1500, at: monday - 181_000 },
+    });
+    const stale = buildStar50Snapshot(base, monday);
+    expect(stale.issues).toContain("index-stale");
+    expect(stale.appliedIndexPct).toBeNull();
+    expect(stale.estimatedNav).toBeNull();
+    const missingAnchor = buildStar50Snapshot({
+      ...base, index: { ...base.index!, at: monday - 10_000 }, fxAnchors: [], fxAnchor: null,
+    }, monday);
+    expect(missingAnchor.issues).toContain("fx-anchor-missing");
+    expect(missingAnchor.estimatedNav).toBeNull();
+  });
+
+  test("rejects multi-day gaps containing weekdays", () => {
+    for (const [navDate, indexDate, current] of [
+      ["2026-12-03", "2026-12-07", "2026-12-07T10:00:00Z"],
+      ["2026-12-04", "2026-12-08", "2026-12-08T10:00:00Z"],
+      ["2026-12-01", "2026-12-03", "2026-12-03T10:00:00Z"],
+    ]) {
+      const time = at(current);
+      const anchor = at(`${navDate}T16:00:00Z`);
+      const s = buildStar50Snapshot(inputs({
+        nav: [{ ...nav, date: navDate }],
+        fx: { price: 7.07, at: time },
+        fxAnchors: [{ price: 7, at: anchor - 60_000, targetAt: anchor }],
+        index: { price: 1530, previousClose: 1500, at: at(`${indexDate}T07:00:00Z`) },
+      }), time);
+      expect(s.navFallback).toBe(true);
+      expect(s.issues).toContain("index-date-mismatch");
+      expect(s.appliedIndexPct).toBeNull();
+      expect(s.estimatedNav).toBeNull();
+    }
   });
 
   test("does not estimate from a NAV that is too old to trust", () => {

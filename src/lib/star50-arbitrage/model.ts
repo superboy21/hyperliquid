@@ -188,12 +188,16 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
       const sessionDate = dateOf(indexQuote.at + SHANGHAI);
       index = { ...indexQuote, sessionDate, dailyChangePct, status: chinaSessionStatus(indexQuote, now) };
       const nextDate = dateOf(anchorTargetAt + DAY);
+      const fridayToMonday = nav?.date === dateOf(anchorTargetAt) &&
+        new Date(anchorTargetAt).getUTCDay() === 5 &&
+        sessionDate === dateOf(anchorTargetAt + 3 * DAY);
       // Do not reapply the A-share session already reflected in the NAV's own day.
-      // With only one daily return from Tencent, longer gaps are not comparable.
+      // With only one daily return, longer gaps are not comparable except
+      // Friday to Monday, where the intervening dates are both weekend days.
       // The actual NAV date governs this, so a fallback NAV keeps working: its
       // session is "already included" and the following session is applied.
       if (sessionDate === (nav?.date ?? expectedNavDate) && index.status === "closed") appliedIndexPct = 0;
-      if (sessionDate === nextDate && index.status !== "stale") appliedIndexPct = dailyChangePct;
+      if ((sessionDate === nextDate || fridayToMonday) && index.status !== "stale") appliedIndexPct = dailyChangePct;
     }
   }
   if (!index) issues.push("index-unavailable");
