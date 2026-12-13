@@ -18,9 +18,10 @@ function comparison(venue: Comparison["venue"], symbol: string, quoteCurrency: C
 /** Deployment snapshot: Binance perp and USDC/USDT both missing (451 at the host). */
 function serverSnapshot(): Star50Snapshot {
   return {
-    asOf: now, nav: null, expectedNavDate: "2026-12-03", anchorTargetAt: 0, navFallback: false,
-    fx: null, fxAnchor: null, usdcUsdt: null, usdPerUsdt: null, fxChangePct: null, fxFactor: null,
+    asOf: now, valuationSource: "estimate", nav: null, expectedNavDate: "2026-12-03", anchorTargetAt: 0, navFallback: false,
+    fx: null, fxStatus: "unavailable", fxAnchor: null, usdcUsdt: null, usdPerUsdt: null, fxChangePct: null, fxFactor: null,
     index: null, appliedIndexPct: null, estimatedNav: 19.72, issues: [],
+    moneyDjEstimate: { value: 19.72, nav: null, anchorTargetAt: 0, navFallback: false, issues: [] },
     spot: comparison("bitget", "RKSTRUSDT", "USDT", book(19.62, 19.64)),
     spotLast: { quote: { price: 19.63, at: now - 2_000 }, usdPrice: null, premiumPct: null, status: "current" },
     perps: [
@@ -48,6 +49,17 @@ function update(overrides: Partial<ClientBinanceUpdate> = {}): ClientBinanceUpda
 }
 
 describe("STAR50 client Binance lane", () => {
+  test("keeps official NAV and source while restoring conversion", () => {
+    const snapshot = { ...serverSnapshot(), valuationSource: "kraneshares" as const, estimatedNav: 19.29,
+      moneyDjEstimate: { value: null, nav: { date: "2026-12-10", nav: 19.81, marketPrice: null, premiumPct: null },
+        anchorTargetAt: 123, navFallback: true, issues: ["fx-stale" as const] } };
+    const merged = mergeClientBinance(snapshot, update(), now);
+    expect(merged.valuationSource).toBe("kraneshares");
+    expect(merged.estimatedNav).toBe(19.29);
+    expect(merged.moneyDjEstimate).toEqual(snapshot.moneyDjEstimate);
+    expect(merged.anchorTargetAt).toBe(snapshot.anchorTargetAt);
+    expect(merged.perps[0].premiumPct).toBeCloseTo((19.695 / 1.001365 / 19.29 - 1) * 100, 8);
+  });
   test("parses spot depth and the KSTRUSDT book ticker strictly", () => {
     const at = now - 500;
     expect(parseUsdcUsdtDepth({ bids: [["1.0013", "9"]], asks: [["1.0014", "9"]] }, at)).toEqual({

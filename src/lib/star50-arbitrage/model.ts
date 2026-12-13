@@ -1,3 +1,4 @@
+import { classifyFxQuote, getWeekendFriday } from "./fx-status";
 import type {
   BookQuote,
   Comparison,
@@ -162,19 +163,30 @@ function comparison(source: VenueBook, usdPerUsdt: number | null, nav: number | 
 }
 
 export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Snapshot {
-  const { nav, expectedNavDate, anchorTargetAt, fallback } = selectNav(inputs.nav, now);
+  const selection = selectNav(inputs.nav, now);
+  const official = inputs.officialNav && inputs.officialNav.date === getWeekendFriday(now) &&
+    positive(inputs.officialNav.nav) ? inputs.officialNav : null;
+  const nav = selection.nav;
+  const { expectedNavDate } = selection;
+  const anchorTargetAt = selection.anchorTargetAt;
+  const fallback = selection.fallback;
   const issues: EstimateIssue[] = [];
   if (!nav) issues.push("nav-unavailable");
   else if (!fallback && nav.date !== expectedNavDate) issues.push("nav-date-mismatch");
 
   const fx = goodQuote(inputs.fx, now) ? inputs.fx : null;
+  const estimateFxStatus = classifyFxQuote(fx, now, anchorTargetAt);
+  // With no MoneyDJ NAV, preserve the official-day closed-market diagnostic only.
+  const fxStatus = official && !nav
+    ? classifyFxQuote(fx, now, Date.parse(`${official.date}T16:00:00Z`))
+    : estimateFxStatus;
   // Prefer the anchor list so a NAV fallback can use its own day's 15:59 UTC close.
   const anchorCandidates = inputs.fxAnchors?.length ? inputs.fxAnchors : inputs.fxAnchor ? [inputs.fxAnchor] : [];
   const anchorAt = (target: number) => anchorCandidates.find(item =>
     goodQuote(item, now) && item.targetAt === target && item.at === target - MINUTE) ?? null;
   const fxAnchor = anchorAt(anchorTargetAt);
-  if (!fx) issues.push("fx-unavailable");
-  else if (!fresh(fx, now, MINUTE_QUOTE_AGE) || fx.at < anchorTargetAt) issues.push("fx-stale");
+  if (estimateFxStatus === "unavailable") issues.push("fx-unavailable");
+  else if (estimateFxStatus === "stale") issues.push("fx-stale");
   if (!fxAnchor) issues.push("fx-anchor-missing");
   const fxChangePct = fx && fxAnchor ? percent(fx.price, fxAnchor.price) : null;
   const fxFactor = fx && fxAnchor ? stablePrice(fxAnchor.price / fx.price) : null;
@@ -207,9 +219,11 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
   const indexFactor = index && appliedIndexPct !== null
     ? (appliedIndexPct === 0 ? 1 : index.price / index.previousClose)
     : null;
-  const estimatedNav = issues.length === 0 && nav && fxFactor !== null && indexFactor !== null
+  const estimateValue = issues.length === 0 && nav && fxFactor !== null && indexFactor !== null
     ? stablePrice(nav.nav * fxFactor * indexFactor)
     : null;
+  const moneyDjEstimate = { value: estimateValue, nav, anchorTargetAt, navFallback: fallback, issues };
+  const estimatedNav = official ? official.nav : estimateValue;
 
   const usdcUsdt = goodBook(inputs.usdcUsdt, now) ? inputs.usdcUsdt : null;
   // USDCUSDT is USDT per USDC; with USDC = USD, one USDT is worth 1 / mid USD.
@@ -218,11 +232,13 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
 
   return {
     asOf: now,
-    nav,
+    valuationSource: official ? "kraneshares" : "estimate",
+    nav: official ?? nav,
     expectedNavDate,
     anchorTargetAt,
-    navFallback: fallback,
+    navFallback: official ? false : fallback,
     fx,
+    fxStatus,
     fxAnchor,
     usdcUsdt,
     usdPerUsdt,
@@ -231,7 +247,8 @@ export function buildStar50Snapshot(inputs: MarketInputs, now: number): Star50Sn
     index,
     appliedIndexPct,
     estimatedNav,
-    issues,
+    moneyDjEstimate,
+    issues: official ? [] : issues,
     spot: comparison(spotSource, usdPerUsdt, estimatedNav, now),
     spotLast: compareLastPrice(inputs.rtokenLast, spotSource.quoteCurrency, usdPerUsdt, estimatedNav, now),
     perps: inputs.perps.map(source => comparison(source, usdPerUsdt, estimatedNav, now)),

@@ -13,6 +13,7 @@ const venue = (v: VenueBook["venue"], symbol: string, quoteCurrency: VenueBook["
 function inputs(overrides: Partial<MarketInputs> = {}): MarketInputs {
   return {
     nav: [nav],
+    officialNav: null,
     fx: { price: 7.07, at: now - 5_000 },
     fxAnchor: { price: 7, at: cutoff - 60_000, targetAt: cutoff },
     fxAnchors: [{ price: 7, at: cutoff - 60_000, targetAt: cutoff }],
@@ -32,6 +33,49 @@ function inputs(overrides: Partial<MarketInputs> = {}): MarketInputs {
 const estimate = 20 * (7 / 7.07) * (1530 / 1500);
 
 describe("Star 50 estimate and comparisons", () => {
+  test("uses only this weekend's Friday official NAV independently of estimate inputs", () => {
+    const officialNav = { date: "2026-12-11", nav: 19.29, marketPrice: null, premiumPct: null };
+    const base = inputs({ officialNav, nav: null, fx: null, fxAnchor: null, fxAnchors: [], index: null, usdcUsdt: null });
+    const saturday = at("2026-12-12T12:00:00Z");
+    const snapshot = buildStar50Snapshot(base, saturday);
+    expect(snapshot.valuationSource).toBe("kraneshares");
+    expect(snapshot.nav).toEqual(officialNav);
+    expect(snapshot.estimatedNav).toBe(19.29);
+    expect(snapshot.navFallback).toBe(false);
+    expect(snapshot.issues).toEqual([]);
+    expect(snapshot.appliedIndexPct).toBeNull();
+    expect(snapshot.spot.premiumPct).toBeNull();
+    for (const date of ["2026-12-10", "2026-12-04", "2026-12-12"]) {
+      expect(buildStar50Snapshot({ ...base, officialNav: { ...officialNav, date } }, saturday).valuationSource).toBe("estimate");
+    }
+    for (const value of [0, -1, Infinity, NaN]) {
+      expect(buildStar50Snapshot({ ...base, officialNav: { ...officialNav, nav: value } }, saturday).valuationSource).toBe("estimate");
+    }
+    for (const time of ["2026-12-11T21:59:59Z", "2026-12-13T22:00:00Z", "2026-12-14T12:00:00Z"]) {
+      expect(buildStar50Snapshot(base, at(time)).valuationSource).toBe("estimate");
+    }
+  });
+
+  test("missing MoneyDJ keeps its own anchor while official-day FX status is diagnostic", () => {
+    const sunday = at("2026-12-13T15:00:00Z");
+    const fridayAnchor = at("2026-12-11T16:00:00Z");
+    const snapshot = buildStar50Snapshot(inputs({
+      officialNav: { date: "2026-12-11", nav: 19.29, marketPrice: null, premiumPct: null },
+      nav: null,
+      fx: { price: 6.6841, at: at("2026-12-11T21:59:31Z") },
+      fxAnchors: [{ price: 6.7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+      index: null,
+    }), sunday);
+    expect(snapshot.anchorTargetAt).toBe(at("2026-12-12T16:00:00Z"));
+    expect(snapshot.fxStatus).toBe("closed");
+    expect(snapshot.fxFactor).toBeNull();
+    expect(snapshot.moneyDjEstimate.nav).toBeNull();
+    expect(snapshot.moneyDjEstimate.value).toBeNull();
+    expect(snapshot.moneyDjEstimate.issues).toContain("nav-unavailable");
+    expect(snapshot.appliedIndexPct).toBeNull();
+    expect(snapshot.estimatedNav).toBe(19.29);
+    expect(snapshot.issues).toEqual([]);
+  });
   test("rolls the UTC anchor at exactly 16:00, including on weekends", () => {
     expect(getAnchorTarget(cutoff - 1)).toBe(at("2026-12-01T16:00:00Z"));
     expect(getAnchorTarget(cutoff)).toBe(cutoff);
@@ -191,6 +235,101 @@ describe("Star 50 estimate and comparisons", () => {
     expect(s.anchorTargetAt).toBe(fridayAnchor);
     expect(s.appliedIndexPct).toBe(0);
     expect(s.estimatedNav).not.toBeNull();
+  });
+
+  test("restores Sunday valuation using the actual Friday close, without bypassing the anchor", () => {
+    const sunday = at("2026-12-13T15:00:00Z");
+    const fridayAnchor = at("2026-12-11T16:00:00Z");
+    const base = inputs({
+      nav: [{ ...nav, date: "2026-12-11" }],
+      fx: { price: 6.6841, at: at("2026-12-11T21:59:31Z") },
+      fxAnchors: [{ price: 6.7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+      index: { price: 1530, previousClose: 1500, at: at("2026-12-11T07:00:00Z") },
+    });
+    const snapshot = buildStar50Snapshot(base, sunday);
+    expect(snapshot.fxStatus).toBe("closed");
+    expect(snapshot.issues).toEqual([]);
+    expect(snapshot.estimatedNav).toBeCloseTo(20 * 6.7 / 6.6841, 8);
+    const missing = buildStar50Snapshot({ ...base, fxAnchor: null, fxAnchors: [] }, sunday);
+    expect(missing.issues).toContain("fx-anchor-missing");
+    expect(missing.estimatedNav).toBeNull();
+    const beforeAnchor = buildStar50Snapshot({ ...base, fx: { price: 6.6841, at: fridayAnchor - 1 } }, sunday);
+    expect(beforeAnchor.fxStatus).toBe("stale");
+    expect(beforeAnchor.estimatedNav).toBeNull();
+  });
+
+  test("official NAV overrides a valid weekend estimate and prices converted markets against it", () => {
+    const sunday = at("2026-12-13T15:00:00Z");
+    const fridayAnchor = at("2026-12-11T16:00:00Z");
+    const moneyDj = { ...nav, date: "2026-12-11" };
+    const officialNav = { date: "2026-12-11", nav: 19.29, marketPrice: null, premiumPct: null };
+    const base = inputs({
+      nav: [moneyDj],
+      fx: { price: 6.6841, at: at("2026-12-11T21:59:31Z") },
+      fxAnchors: [{ price: 6.7, at: fridayAnchor - 60_000, targetAt: fridayAnchor }],
+      index: { price: 1530, previousClose: 1500, at: at("2026-12-11T07:00:00Z") },
+      usdcUsdt: book(1.0019, 1.0021, sunday - 1000),
+      rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.6, 19.8, sunday - 1000)),
+    });
+    const estimate = buildStar50Snapshot(base, sunday);
+    const wrongDate = buildStar50Snapshot({ ...base, officialNav: { ...officialNav, date: "2026-12-10" } }, sunday);
+    expect(estimate.valuationSource).toBe("estimate");
+    expect(estimate.nav).toEqual(moneyDj);
+    expect(estimate.issues).toEqual([]);
+    expect(estimate.estimatedNav).toBeCloseTo(20 * 6.7 / 6.6841, 8);
+    expect(wrongDate.valuationSource).toBe("estimate");
+    expect(wrongDate.nav).toEqual(moneyDj);
+    expect(wrongDate.estimatedNav).toBe(estimate.estimatedNav);
+    const official = buildStar50Snapshot({ ...base, officialNav }, sunday);
+    expect(official.valuationSource).toBe("kraneshares");
+    expect(official.nav).toEqual(officialNav);
+    expect(official.estimatedNav).toBe(19.29);
+    expect(official.fxFactor).toBeCloseTo(6.7 / 6.6841, 8);
+    expect(official.index?.dailyChangePct).toBeCloseTo(2, 8);
+    expect(official.appliedIndexPct).toBe(0);
+    expect(official.moneyDjEstimate).toEqual(estimate.moneyDjEstimate);
+    expect(official.issues).toEqual([]);
+    expect(official.spot.premiumPct).toBeCloseTo((19.7 / 1.002 / 19.29 - 1) * 100, 8);
+  });
+
+  test("preserves Thursday MoneyDJ estimate independently of Friday official reference and failures", () => {
+    const sunday = at("2026-12-13T15:00:00Z");
+    const thursday = at("2026-12-10T16:00:00Z");
+    const moneyDj = { ...nav, date: "2026-12-10", nav: 19.81 };
+    const officialNav = { date: "2026-12-11", nav: 19.29, marketPrice: null, premiumPct: null };
+    const base = inputs({
+      nav: [moneyDj], officialNav,
+      fx: { price: 6.6841, at: at("2026-12-11T21:59:31Z") },
+      fxAnchors: [{ price: 6.6801, at: thursday - 60_000, targetAt: thursday }],
+      index: { price: 971.762, previousClose: 1000, at: at("2026-12-11T07:00:00Z") },
+      usdcUsdt: book(1, 1, sunday - 1000),
+      rtoken: venue("bitget", "RKSTRUSDT", "USDT", book(19.6, 19.8, sunday - 1000)),
+    });
+    const s = buildStar50Snapshot(base, sunday);
+    expect(s.moneyDjEstimate).toMatchObject({ nav: moneyDj, anchorTargetAt: thursday, navFallback: true, issues: [] });
+    expect(s.moneyDjEstimate.value).toBeCloseTo(19.239, 3);
+    expect(s.anchorTargetAt).toBe(thursday);
+    expect(s.fxAnchor?.targetAt).toBe(thursday);
+    expect(s.appliedIndexPct).toBeCloseTo(-2.8238, 4);
+    expect(s.estimatedNav).toBe(19.29);
+    expect(s.spot.premiumPct).toBeCloseTo((19.7 / 19.29 - 1) * 100, 8);
+    for (const [override, issue] of [
+      [{ fx: null }, "fx-unavailable"],
+      [{ fxAnchors: [], fxAnchor: null }, "fx-anchor-missing"],
+      [{ index: null }, "index-unavailable"],
+    ] as const) {
+      const failed = buildStar50Snapshot({ ...base, ...override }, sunday);
+      expect(failed.moneyDjEstimate.value).toBeNull();
+      expect(failed.moneyDjEstimate.issues).toContain(issue);
+      expect(failed.issues).toEqual([]);
+      expect(failed.estimatedNav).toBe(19.29);
+      expect(failed.spot.premiumPct).toBeCloseTo((19.7 / 19.29 - 1) * 100, 8);
+    }
+    const invalid = buildStar50Snapshot({ ...base, officialNav: { ...officialNav, nav: 0 } }, sunday);
+    expect(invalid.valuationSource).toBe("estimate");
+    expect(invalid.estimatedNav).toBe(s.moneyDjEstimate.value);
+    expect(invalid.moneyDjEstimate).toEqual(s.moneyDjEstimate);
+    expect(invalid.issues).toEqual(invalid.moneyDjEstimate.issues);
   });
 
   test("applies Monday's return to Friday NAV with Friday's FX anchor", () => {

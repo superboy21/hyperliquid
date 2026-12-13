@@ -30,6 +30,15 @@
 
 ## Recently Completed
 
+- [x] **科创 50 周末并排净值与估值**：官网NAV旁独立显示基于MoneyDJ净值的估算值（各自日期、来源及失败原因）；`moneyDjEstimate`保留副估值及基准元数据，官方可用时表格仍以官方NAV为基准，副估值失败不阻断主参考。
+  - **验证**：相关测试69项通过，typecheck、lint、build、diff检查退出0；本地API及浏览器并列显示官方19.2900（12-11）与估值19.2390（MoneyDJ基准12-10），表格基准仍为19.29，无console error。
+
+- [x] **科创 50 周末官网 NAV 优先**：周末（纽约周五17:00至周日17:00）核验 KraneShares KSTR 官网 NAV 日期为本周五后直接使用，标明官方来源，不再应用FX/指数因子；官网失败、日期错误或旧数据则保持MoneyDJ估算及原有保护。`valuationSource` 区分官方与估算，`estimatedNav` 兼容承载最终参考值。
+  - **验证**：相关测试66项通过，typecheck、lint、build、diff检查退出0；本地API及浏览器实测2026-12-11官网NAV 19.29、`valuationSource=kraneshares`、`issues=[]`，官网来源及历史参考文案正确、无console error。
+
+- [x] **科创 50 周末汇率参考**：按纽约时间周五 17:00 至周日 17:00识别周末休市，自动适配夏令时；只接纳本次周五收盘前最后3分钟至收盘报价，新增汇率状态与休市参考提示。开市后恢复3分钟过期保护，其他净值、指数与汇率基准校验不变。
+  - **验证**：相关测试56项通过，typecheck、lint、build及diff检查退出0；2026-12-13本地API与浏览器实测`fxStatus=closed`、`issues=[]`、估值19.2390，显示“休市参考 · 非实时”，无浏览器console error。
+
 - [x] **HIP-3 USD 筛选修复**：`/search` 将当前支持的 xyz、para、io、mkts 永续归入 USD；这些 DEX 的抵押币经官方元数据核实为 USDC。未知 HIP-3 DEX 不自动归类，协议允许其他抵押币。
 
 - [x] **科创 50 周一指数日期修复**：周五净值配合紧接的周一指数时允许应用周一单日涨跌，周五汇率基准不变；含工作日的更长缺口仍拒绝估值，避免漏算。

@@ -124,7 +124,7 @@ export default function MarketTable({ snapshot, old }: { snapshot: Star50Snapsho
     return <><span title="年化资金费率">{valid(yearly) && valid(interval) ? formatAnnualizedRate(n, interval * 3600) : "—"}</span><span title="该期资金费率" className="block text-[10px] text-gray-500">{pct(n * 100, 4)}</span></>;
   };
   return <section aria-labelledby="markets-heading" className="mt-8 min-w-0">
-    <div className="mb-3 flex flex-wrap items-end justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400">Markets</p><h2 id="markets-heading" className="mt-1 text-base font-semibold text-gray-100">现货与永续对比</h2></div><p className="text-xs text-gray-500">折溢价 = 美元价格 ÷ 估算净值 − 1 · 横向滚动查看更多</p></div>
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-2"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-400">Markets</p><h2 id="markets-heading" className="mt-1 text-base font-semibold text-gray-100">现货与永续对比</h2></div><p className="text-xs text-gray-500">折溢价 = 美元价格 ÷ 参考净值 − 1 · 横向滚动查看更多</p></div>
     {old && snapshot && <p className="mb-2 text-xs text-amber-300">已过期 · 上次快照，折溢价已隐藏</p>}
     <div tabIndex={0} role="region" aria-label="现货与永续市场表，可横向滚动" className="max-w-full overflow-x-auto rounded-lg border border-gray-700 bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
       <table className="w-full min-w-max border-collapse">

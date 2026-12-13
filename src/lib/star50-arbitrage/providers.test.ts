@@ -1,7 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { loadMarketInputs, parseBitgetLast, parseBook, parseMoneyDj, parseTencent, parseYahoo } from "./providers";
+import { loadMarketInputs, parseBitgetLast, parseBook, parseKranesharesNav, parseMoneyDj, parseTencent, parseYahoo } from "./providers";
+import { readFileSync } from "node:fs";
+
+const banner = readFileSync(new URL("./kstr-banner.fixture.html", import.meta.url), "utf8");
 
 describe("market source parsers", () => {
+  test("KSTR banner NAV is unique, dated and distinct from other values", () => {
+    expect(parseKranesharesNav(banner)).toEqual({ date: "2026-12-11", nav: 19.29, marketPrice: null, premiumPct: null });
+    expect(parseKranesharesNav(banner.replace("KSTR\n", "OTHER\n"))).toBeNull();
+    expect(parseKranesharesNav(banner.replace("<span>NAV</span>", "<span>Market Price</span>"))).toBeNull();
+    expect(parseKranesharesNav(banner.replace("12/11/2026", "02/30/2026"))).toBeNull();
+    expect(parseKranesharesNav(banner.replace("$19.29", "$0"))).toBeNull();
+    expect(parseKranesharesNav(banner.replace("</ul>", "<li><span>NAV</span><small>as of 12/11/2026</small><span>$19.47</span></li></ul>"))).toBeNull();
+    expect(parseKranesharesNav(banner + banner)).toBeNull();
+  });
   test("Tencent validates identity, GBK-decoded fields and Shanghai timestamp", () => {
     const fields = Array(31).fill("");
     fields[2] = "000688"; fields[3] = "1383.20"; fields[4] = "1397.74"; fields[30] = "20261203161409";
@@ -91,6 +103,42 @@ describe("market source parsers", () => {
       expect(inputs.rtokenLast).toBeNull();
     } finally {
       globalThis.fetch = original;
+    }
+  });
+
+  test("official fetch is weekend-only, coalesced, expires and does not return stale on failure", async () => {
+    const originalFetch = globalThis.fetch, originalNow = Date.now;
+    let clock = Date.parse("2026-12-12T12:00:00Z"), calls = 0, fail = false;
+    Date.now = () => clock;
+    globalThis.fetch = (async (input) => {
+      if (String(input) === "https://kraneshares.com/etf/kstr/") {
+        calls++;
+        if (fail) throw new Error("timeout");
+        return new Response(banner);
+      }
+      throw new Error("offline");
+    }) as typeof fetch;
+    try {
+      const anchor = Date.parse("2026-12-11T16:00:00Z");
+      const weekday = await loadMarketInputs(anchor, Date.parse("2026-12-11T12:00:00Z"));
+      expect(weekday.officialNav).toBeNull();
+      expect(calls).toBe(0);
+      const [a, b] = await Promise.all([loadMarketInputs(anchor, clock), loadMarketInputs(anchor, clock)]);
+      expect(a.officialNav?.nav).toBe(19.29);
+      expect(b.officialNav?.nav).toBe(19.29);
+      expect(calls).toBe(1);
+      clock += 119_999;
+      expect((await loadMarketInputs(anchor, clock)).officialNav?.nav).toBe(19.29);
+      expect(calls).toBe(1);
+      clock += 1;
+      fail = true;
+      expect((await loadMarketInputs(anchor, clock)).officialNav).toBeNull();
+      expect(calls).toBe(2);
+      expect((await loadMarketInputs(anchor, clock)).officialNav).toBeNull();
+      expect(calls).toBe(3);
+    } finally {
+      globalThis.fetch = originalFetch;
+      Date.now = originalNow;
     }
   });
 });

@@ -29,10 +29,11 @@ describe("STAR50 market table presentation", () => {
       latestSettlementRate: 0.0002, average2d: 0.1, average7d: null, average30d: null,
     };
     const snapshot: Star50Snapshot = {
-      spot, perps: [hl, binance], spotLast: { quote: null, usdPrice: null, premiumPct: null, status: "unavailable" }, asOf: 1, issues: [], usdPerUsdt: 1,
+      spot, perps: [hl, binance], spotLast: { quote: null, usdPrice: null, premiumPct: null, status: "unavailable" }, asOf: 1, valuationSource: "estimate", issues: [], usdPerUsdt: 1,
       nav: null, expectedNavDate: "1970-01-01", anchorTargetAt: 0, navFallback: false,
-      fx: null, fxAnchor: null, usdcUsdt: null, fxChangePct: null, fxFactor: null,
+      fx: null, fxStatus: "unavailable", fxAnchor: null, usdcUsdt: null, fxChangePct: null, fxFactor: null,
       index: null, appliedIndexPct: null, estimatedNav: null,
+      moneyDjEstimate: { value: null, nav: null, anchorTargetAt: 0, navFallback: false, issues: [] },
       metrics: { "hyperliquid:xyz:KSTR": metrics },
     };
     const html = renderToStaticMarkup(createElement(MarketTable, { snapshot, old: false }));

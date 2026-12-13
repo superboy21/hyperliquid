@@ -69,6 +69,8 @@ export interface VenueBook {
 
 export interface MarketInputs {
   nav: NavRow[] | null;
+  /** KraneShares NAV candidate; the model independently validates its date and value. */
+  officialNav: NavRow | null;
   index: TencentIndexQuote | null;
   fx: Quote | null;
   fxAnchor: FxAnchor | null;
@@ -111,14 +113,17 @@ export interface Comparison {
 
 export interface Star50Snapshot {
   asOf: number;
+  /** Whether the reference NAV came directly from KraneShares or the estimate. */
+  valuationSource: "kraneshares" | "estimate";
   nav: NavRow | null;
   /** Valuation date the estimate targets (16:00 UTC anchor date). */
   expectedNavDate: string;
-  /** Anchor whose preceding-minute FX close is used; follows `nav.date` when the estimate falls back. */
+  /** MoneyDJ estimate FX anchor; follows the fallback MoneyDJ NAV date. */
   anchorTargetAt: number;
   /** True when the newest published NAV is older than `expectedNavDate` and is used as a fallback. */
   navFallback: boolean;
   fx: Quote | null;
+  fxStatus: QuoteStatus;
   fxAnchor: FxAnchor | null;
   usdcUsdt: BookQuote | null;
   /** USD per 1 USDT = 1 ÷ USDCUSDT midpoint; null when the USDCUSDT book is unusable. */
@@ -133,7 +138,16 @@ export interface Star50Snapshot {
   }) | null;
   /** Applied factor; 0% when the NAV already includes the displayed A-share close. */
   appliedIndexPct: number | null;
+  /** Compatibility reference value: official NAV unchanged in KraneShares mode, otherwise the estimate. */
   estimatedNav: number | null;
+  /** Independent MoneyDJ-based estimate and its own basis and diagnostics. */
+  moneyDjEstimate: {
+    value: number | null;
+    nav: NavRow | null;
+    anchorTargetAt: number;
+    navFallback: boolean;
+    issues: EstimateIssue[];
+  };
   issues: EstimateIssue[];
   /** Bitget rKSTR/USDT Reality token spot. */
   spot: Comparison;

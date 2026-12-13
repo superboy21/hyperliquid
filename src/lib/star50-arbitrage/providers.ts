@@ -1,4 +1,5 @@
 import type { BookQuote, FxAnchor, MarketInputs, NavRow, Quote, TencentIndexQuote, VenueBook } from "./types";
+import { getWeekendFriday } from "./fx-status";
 
 const TIMEOUT_MS = 8000;
 const NAV_TTL_MS = 120_000;
@@ -67,6 +68,36 @@ export function parseMoneyDj(body: string): NavRow[] | null {
   }
   if (!rows.length) return null;
   return rows.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** Read only the unique KSTR product banner's explicitly labelled NAV item. */
+export function parseKranesharesNav(body: string): NavRow | null {
+  const starts = [...body.matchAll(/<div\b[^>]*\bclass\s*=\s*["'][^"']*\bproduct-banner\b[^"']*["'][^>]*>/gi)]
+    .filter(m => /\bproduct-banner(?:\s|["'])/.test(m[0]));
+  if (starts.length !== 1 || starts[0].index === undefined) return null;
+  const start = starts[0].index + starts[0][0].length;
+  let depth = 1, end = -1;
+  const tags = /<\/?div\b[^>]*>/gi;
+  tags.lastIndex = start;
+  for (let tag = tags.exec(body); tag; tag = tags.exec(body)) {
+    depth += /^<\//.test(tag[0]) ? -1 : 1;
+    if (depth === 0) { end = tag.index; break; }
+  }
+  if (end < 0) return null;
+  const banner = body.slice(start, end);
+  const tickers = [...banner.matchAll(/<h1\b[^>]*\bclass\s*=\s*["'][^"']*\bproduct-ticker\b[^"']*["'][^>]*>\s*([^<]*)[\s\S]*?<\/h1\s*>/gi)];
+  if (tickers.length !== 1 || tickers[0][1].trim() !== "KSTR") return null;
+  const items = [...banner.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li\s*>/gi)]
+    .filter(m => /<span\b[^>]*>\s*NAV\s*<\/span\s*>/i.test(m[1]));
+  if (items.length !== 1) return null;
+  const item = items[0][1];
+  const match = item.match(/^\s*<span\b[^>]*>\s*NAV\s*<\/span\s*>\s*<small\b[^>]*>\s*as of\s+(\d{2})\/(\d{2})\/(\d{4})\s*<\/small\s*>\s*<span\b[^>]*>\s*\$(\d+(?:\.\d+)?)\s*<\/span\s*>\s*$/i);
+  if (!match) return null;
+  const date = `${match[3]}-${match[1]}-${match[2]}`;
+  const at = Date.parse(`${date}T00:00:00Z`);
+  const nav = positive(match[4]);
+  return nav !== null && Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === date
+    ? { date, nav, marketPrice: null, premiumPct: null } : null;
 }
 
 type Chart = {
@@ -175,6 +206,21 @@ async function getNav(): Promise<NavRow[] | null> {
   try { return await navPending; } finally { navPending = null; }
 }
 
+let officialCache: { row: NavRow; expires: number } | null = null;
+let officialPending: Promise<NavRow | null> | null = null;
+async function getOfficialNav(): Promise<NavRow | null> {
+  if (officialCache && officialCache.expires > Date.now()) return officialCache.row;
+  if (officialPending) return officialPending;
+  officialPending = (async () => {
+    try {
+      const row = parseKranesharesNav(await fetchBody("https://kraneshares.com/etf/kstr/"));
+      if (row) officialCache = { row, expires: Date.now() + NAV_TTL_MS };
+      return row;
+    } catch { return null; }
+  })();
+  try { return await officialPending; } finally { officialPending = null; }
+}
+
 async function yahoo(target: number) {
   // Yahoo caps 1m history at 8 days, so the anchor lookback must stay inside it.
   const url = `https://query2.finance.yahoo.com/v8/finance/chart/USDCNH%3DX?interval=1m&range=${YAHOO_1M_RANGE}`;
@@ -200,8 +246,9 @@ async function getUsdcUsdtBridge(): Promise<BookQuote | null> {
   return getBook("binance-spot", "https://api.binance.com/api/v3/depth?symbol=USDCUSDT&limit=5");
 }
 
-export async function loadMarketInputs(anchor: number): Promise<MarketInputs> {
-  const [nav, index, fx, usdcUsdt, rtoken, rtokenLast, binance, bitget, okx, gate, hyperliquid] = await Promise.all([
+export async function loadMarketInputs(anchor: number, now = Date.now()): Promise<MarketInputs> {
+  const [officialNav, nav, index, fx, usdcUsdt, rtoken, rtokenLast, binance, bitget, okx, gate, hyperliquid] = await Promise.all([
+    getWeekendFriday(now) ? getOfficialNav() : Promise.resolve(null),
     getNav(),
     fetchBody("https://qt.gtimg.cn/q=sh000688", "gbk").then(parseTencent).catch(() => null),
     yahoo(anchor).catch(() => null),
@@ -221,7 +268,7 @@ export async function loadMarketInputs(anchor: number): Promise<MarketInputs> {
     { venue: "gate", symbol: "KSTR_USDT", quoteCurrency: "USDT", book: gate },
     { venue: "hyperliquid", symbol: "xyz:KSTR", quoteCurrency: "USDC", book: hyperliquid },
   ];
-  return { nav, index, fx: fx?.quote ?? null, fxAnchor: fx?.anchor ?? null, fxAnchors: fx?.anchors ?? [],
+  return { officialNav, nav, index, fx: fx?.quote ?? null, fxAnchor: fx?.anchor ?? null, fxAnchors: fx?.anchors ?? [],
     usdcUsdt,
     rtoken: { venue: "bitget", symbol: "RKSTRUSDT", quoteCurrency: "USDT", book: rtoken }, rtokenLast, perps };
 }
