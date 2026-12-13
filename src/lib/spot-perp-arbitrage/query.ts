@@ -113,7 +113,10 @@ function perpSettlement(market: Extract<ArbitrageMarket, { kind: "perp" }>): Per
   }
   if (exchange === "Binance" && isBinanceCoinmPerpSymbol(id)) return "coin-m";
   if (exchange === "Kraken") return /^PF_[A-Z0-9]+USD$/.test(id) ? "USD" : null;
-  if (exchange === "Hyperliquid") return id && !id.includes(":") ? "USD" : null;
+  if (exchange === "Hyperliquid") {
+    // Supported HIP-3 dexes use USDC; unknown dexes may use other collateral.
+    return id && (!id.includes(":") || /^(XYZ|PARA|IO|MKTS):.+$/.test(id)) ? "USD" : null;
+  }
   if (exchange === "Lighter") return "USD";
   if (exchange === "Bitget") {
     const category = getBitgetPerpCategory(id);

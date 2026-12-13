@@ -168,12 +168,27 @@ describe("unified market model", () => {
     expect(searchArbitrageMarkets(markets, "btc").markets).toEqual(markets);
     expect(find(...PERP_SETTLEMENT_FILTERS)).toEqual(markets);
     expect(find("USDT")).toEqual([perps[0], perps[3], perps[12], perps[13], perps[14], spotMarket]);
-    expect(find("USD")).toEqual([perps[1], perps[5], perps[6], perps[7], perps[9], spotMarket]);
+    expect(find("USD")).toEqual([perps[1], perps[5], perps[6], perps[7], perps[8], perps[9], spotMarket]);
     expect(find("USD1")).toEqual([perps[10], spotMarket]);
     expect(find("coin-m")).toEqual([perps[2], perps[4], spotMarket]);
-    expect(find("USD", "coin-m")).toEqual([perps[1], perps[2], perps[4], perps[5], perps[6], perps[7], perps[9], spotMarket]);
+    expect(find("USD", "coin-m")).toEqual([perps[1], perps[2], perps[4], perps[5], perps[6], perps[7], perps[8], perps[9], spotMarket]);
     expect(find()).toEqual([spotMarket]);
     expect(searchArbitrageMarkets(markets, "btc", [], "spot", new Set(), ["USD"]).markets).toEqual([]);
+  });
+
+  test("supported Hyperliquid HIP-3 dex perps are USD settlement, but unknown dexes are unclassified", () => {
+    const markets = ["xyz", "para", "io", "mkts", "unknown"].map((dex) =>
+      asPerpMarket(perp({ exchange: "Hyperliquid", symbol: `${dex}:BTC`, rawSymbol: `${dex}:BTC` })),
+    );
+    const find = (...filters: PerpSettlementFilter[]) =>
+      searchArbitrageMarkets(markets, "btc", ["USDT"], "perp", new Set(), filters).markets;
+
+    expect(find("USD")).toEqual(markets.slice(0, 4));
+    for (const filter of ["USDT", "USD1", "coin-m"] as const) {
+      expect(find(filter)).toEqual([]);
+    }
+    expect(find()).toEqual([]);
+    expect(find(...PERP_SETTLEMENT_FILTERS)).toEqual(markets);
   });
 });
 
