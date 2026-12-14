@@ -146,17 +146,29 @@ describe("reference valuation", () => {
   });
 
   test("estimate fallback retains formula, MoneyDJ and closed FX notice", () => {
-    const estimate: Star50Snapshot = { ...official, valuationSource: "estimate", navFallback: true, fxStatus: "closed", fx: { price: 7.12, at: 1000 }, moneyDjEstimate: { ...official.moneyDjEstimate, value: official.estimatedNav } };
+    const estimate: Star50Snapshot = { ...official, valuationSource: "estimate", expectedNavDate: "2026-12-14", navFallback: true, fxStatus: "closed", fx: { price: 7.12, at: 1000 }, moneyDjEstimate: { ...official.moneyDjEstimate, value: official.estimatedNav } };
     const html = renderCard(estimate);
     expect(html).toContain("KSTR 估算净值");
     expect(html).toContain("非官方净值");
     expect(html).toContain("回退至估算");
-    expect(html).toContain("昨日 NAV ×");
+    expect(html).toContain("基准 NAV ×");
+    expect(html).toContain("数据源暂无 2026-12-14 的净值");
     expect(html).toContain("目标净值日");
     expect(html).toContain("估算基于外汇休市参考汇率");
     expect(html.match(/KSTR 估算净值/g)).toHaveLength(1);
     expect(html).not.toContain("19.2390");
     expect(renderToStaticMarkup(createElement(NavDetail, { snapshot: estimate }))).toContain("MoneyDJ");
+  });
+
+  test.each([["2026-12-12", "周六"], ["2026-12-13", "周日"]])("does not expect an NAV on %s", (date, day) => {
+    const estimate: Star50Snapshot = { ...official, valuationSource: "estimate", expectedNavDate: date, navFallback: true };
+    const html = renderCard(estimate);
+    expect(html).toContain(`${date} 为${day}，美股休市，不产生当日净值。`);
+    expect(html).toContain("估算沿用 2026-12-11 净值，汇率基准仍取该日 15:59 UTC");
+    expect(html).not.toMatch(/尚未公布|目标净值日/);
+    const detail = renderToStaticMarkup(createElement(NavDetail, { snapshot: estimate }));
+    expect(detail).toContain("净值日期 2026-12-11");
+    expect(detail).not.toContain("预期日期");
   });
 
   test("no snapshot or failed refresh does not expose a usable reference", () => {

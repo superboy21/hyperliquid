@@ -70,18 +70,27 @@ export function FxDetail({ snapshot, now, error }: { snapshot: Star50Snapshot | 
   return <Detail label="USD / CNH" source="Yahoo Finance" value={number(snapshot?.fx?.price)} change={{ label: "汇率涨跌", value: snapshot?.fxChangePct }}><p>F₀ 基准 {number(snapshot?.fxAnchor?.price)} · {time(snapshot?.fxAnchor?.at)}</p><p>F₀ 为 15:59 分钟收盘，近似 16:00 UTC</p><p>F₁ {status} · {time(snapshot?.fx?.at)}{snapshot?.fx && ` · ${age(snapshot.fx.at, now)}`}</p><p>汇率涨跌 {percent(snapshot?.fxChangePct)} · 应用系数 {number(snapshot?.fxFactor, 6)}</p>{official && <p>系数用于旁列 MoneyDJ 估算，官方净值未调整。</p>}</Detail>;
 }
 
+function weekendDay(date: string | undefined): "周六" | "周日" | null {
+  const day = date ? new Date(`${date}T00:00:00Z`).getUTCDay() : NaN;
+  return day === 6 ? "周六" : day === 0 ? "周日" : null;
+}
+
 export function ReferenceCard({ snapshot, error }: { snapshot: Star50Snapshot | null; error: boolean }) {
   const official = snapshot?.valuationSource === "kraneshares";
   const valid = !error && snapshot?.estimatedNav != null && snapshot.issues.length === 0;
+  const weekend = weekendDay(snapshot?.expectedNavDate);
+  const fallbackReason = weekend
+    ? `${snapshot?.expectedNavDate} 为${weekend}，美股休市，不产生当日净值。`
+    : `数据源暂无 ${snapshot?.expectedNavDate} 的净值。`;
   const estimate = snapshot?.moneyDjEstimate;
   const estimateValid = !error && estimate?.value != null && Number.isFinite(estimate.value) && estimate.issues.length === 0;
   const estimateReasons = estimate?.issues.map((issue) => issue === "nav-unavailable" ? "MoneyDJ 净值暂不可用" : issue === "nav-date-mismatch" ? "MoneyDJ 净值日期不符合预期" : issues[issue]).join("、");
   return <section aria-labelledby="estimate-heading" className="mt-7 rounded-lg border border-gray-700 bg-gray-800/70 p-5 sm:p-7">
     <div className="flex flex-wrap items-start justify-between gap-5">
       <div>
-        <div className="flex flex-wrap items-center gap-2"><h2 id="estimate-heading" className="text-sm font-medium text-gray-200">共同参考 · KSTR {official ? "官方净值" : "估算净值"}</h2><span className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-xs text-violet-300">{official ? "官网净值" : "非官方净值"}</span>{!official && !error && snapshot?.navFallback && <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300" title={`${snapshot.expectedNavDate} 的净值尚未公布，暂用 ${snapshot.nav?.date ?? "上一份"} 净值估算`}>基于 {snapshot.nav?.date ?? "上一份"} 净值</span>}</div>
+        <div className="flex flex-wrap items-center gap-2"><h2 id="estimate-heading" className="text-sm font-medium text-gray-200">共同参考 · KSTR {official ? "官方净值" : "估算净值"}</h2><span className="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 text-xs text-violet-300">{official ? "官网净值" : "非官方净值"}</span>{!official && !error && snapshot?.navFallback && <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300" title={fallbackReason}>基于 {snapshot.nav?.date ?? "上一份"} 净值</span>}</div>
         <div className="mt-5 flex items-baseline gap-2"><span className="font-mono text-4xl font-semibold tracking-tight text-white sm:text-5xl">{valid ? number(snapshot?.estimatedNav) : "—"}</span><span className="text-sm text-gray-400">USD / 份</span></div>
-        {official ? <p className="mt-3 text-xs leading-relaxed text-gray-400">来源：<a className="text-violet-300 underline underline-offset-2 hover:text-violet-200" href="https://kraneshares.com/etf/kstr/" target="_blank" rel="noreferrer">KraneShares 官网</a> · 周五历史净值，非实时参考。<br />表格折溢价基准，未经汇率或指数调整。</p> : <><p className="mt-3 text-xs leading-relaxed text-gray-400">昨日 NAV × (F₀ ÷ F₁) × (1 + 科创50涨跌幅)</p><p className="mt-2 text-xs leading-relaxed text-gray-400">未采用官网净值时使用估算；周末无法取得最新周五官网净值时回退至估算。</p>{valid && snapshot?.navFallback && <p className="mt-2 text-xs leading-relaxed text-amber-300">目标净值日 {snapshot.expectedNavDate} 尚未公布（美股收盘后更新），暂用 {snapshot.nav?.date} 净值，汇率基准同步取该日 15:59 UTC。</p>}<FxEstimateNotice status={snapshot?.fxStatus} price={snapshot?.fx?.price} error={error} validEstimate={valid} /></>}
+        {official ? <p className="mt-3 text-xs leading-relaxed text-gray-400">来源：<a className="text-violet-300 underline underline-offset-2 hover:text-violet-200" href="https://kraneshares.com/etf/kstr/" target="_blank" rel="noreferrer">KraneShares 官网</a> · 周五历史净值，非实时参考。<br />表格折溢价基准，未经汇率或指数调整。</p> : <><p className="mt-3 text-xs leading-relaxed text-gray-400">基准 NAV × (F₀ ÷ F₁) × (1 + 应用指数涨跌)</p><p className="mt-2 text-xs leading-relaxed text-gray-400">未采用官网净值时使用估算；周末无法取得最新周五官网净值时回退至估算。</p>{valid && snapshot?.navFallback && <p className="mt-2 text-xs leading-relaxed text-amber-300">{fallbackReason} 估算沿用 {snapshot.nav?.date} 净值，汇率基准仍取该日 15:59 UTC。</p>}<FxEstimateNotice status={snapshot?.fxStatus} price={snapshot?.fx?.price} error={error} validEstimate={valid} /></>}
       </div>
       {official && <div className="w-full border-t border-gray-700 pt-5 sm:w-auto sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
         <h3 className="text-sm font-medium text-gray-200">KSTR 估算净值 <span className="ml-1 text-xs text-violet-300">非官方</span></h3>
@@ -90,7 +99,7 @@ export function ReferenceCard({ snapshot, error }: { snapshot: Star50Snapshot | 
       </div>}
       <div className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-3 text-xs leading-6 text-gray-400">
         <p>净值日期 <span className="ml-2 font-mono text-gray-200">{snapshot?.nav?.date ?? "—"}</span></p>
-        {!official && <><p>目标净值日 <span className="ml-2 font-mono text-gray-200">{snapshot?.expectedNavDate ?? "—"}</span></p><p>汇率基准 <span className="ml-2 font-mono text-gray-200">{time(snapshot?.anchorTargetAt)}</span></p></>}
+        {!official && <>{!weekend && <p>目标净值日 <span className="ml-2 font-mono text-gray-200">{snapshot?.expectedNavDate ?? "—"}</span></p>}<p>汇率基准 <span className="ml-2 font-mono text-gray-200">{time(snapshot?.anchorTargetAt)}</span></p></>}
       </div>
     </div>
   </section>;
@@ -98,7 +107,7 @@ export function ReferenceCard({ snapshot, error }: { snapshot: Star50Snapshot | 
 
 export function NavDetail({ snapshot }: { snapshot: Star50Snapshot | null }) {
   const official = snapshot?.valuationSource === "kraneshares";
-  return <Detail label={official ? "KSTR 官方净值" : "昨日官方净值"} source={official ? "KraneShares" : "MoneyDJ"} value={`${number(snapshot?.nav?.nav)} USD`}><p>净值日期 {snapshot?.nav?.date ?? "—"}</p>{official ? <p>官网周五历史净值 · 非实时参考</p> : <><p>MoneyDJ 当日折溢价 {percent(snapshot?.nav?.premiumPct)} · 非本页估算</p><p>预期日期 {snapshot?.expectedNavDate ?? "—"} · 近30日净值数据</p></>}</Detail>;
+  return <Detail label={official ? "KSTR 官方净值" : "估算基准净值"} source={official ? "KraneShares" : "MoneyDJ"} value={`${number(snapshot?.nav?.nav)} USD`}><p>净值日期 {snapshot?.nav?.date ?? "—"}</p>{official ? <p>官网周五历史净值 · 非实时参考</p> : <><p>MoneyDJ 当日折溢价 {percent(snapshot?.nav?.premiumPct)} · 非本页估算</p><p>{!weekendDay(snapshot?.expectedNavDate) && `预期日期 ${snapshot?.expectedNavDate ?? "—"} · `}近30日净值数据</p></>}</Detail>;
 }
 
 export function IndexDetail({ snapshot, now }: { snapshot: Star50Snapshot | null; now: number }) {
