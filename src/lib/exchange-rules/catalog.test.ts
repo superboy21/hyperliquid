@@ -90,9 +90,9 @@ describe("exchange rules catalog", () => {
     expect(buildFeeComparison(venues).some(({ venue, product: label }) => venue === "Binance" && label.includes("USDT 本位永续") && label.includes("币本位期货"))).toBe(true);
   });
 
-  test("links collateral rules for every DEX", () => {
-    expect(dex).toHaveLength(3);
-    for (const venue of dex) {
+  test("links multi-currency collateral rules for every venue", () => {
+    expect(venues).toHaveLength(9);
+    for (const venue of venues) {
       expect(venue.collateral).toBeTruthy();
       expect(new URL(venue.collateralSource ?? "").protocol).toBe("https:");
     }

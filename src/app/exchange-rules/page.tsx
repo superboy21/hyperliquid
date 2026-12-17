@@ -11,13 +11,15 @@ import type { Venue } from "@/lib/exchange-rules/types";
 
 export const metadata: Metadata = {
   title: "交易所手续费与特殊规则",
-  description: "查阅交易所手续费、VIP 等级门槛、永续 DEX 保证金资产及分红处理规则。",
+  description: "查阅交易所手续费、VIP 等级门槛、交易所多币种保证金支持资产及分红处理规则。",
 };
 
 const groups = [
-  { id: "cex", label: "中心化交易所", venues: [...cexA, ...cexB] },
-  { id: "dex", label: "永续 DEX", venues: dex },
+  { id: "cex", label: "中心化交易所", kind: "中心化交易所", venues: [...cexA, ...cexB] },
+  { id: "dex", label: "永续 DEX", kind: "永续 DEX", venues: dex },
 ];
+
+const collateralRows = groups.flatMap((group) => group.venues.map((venue) => ({ venue, kind: group.kind })));
 
 function Source({ href }: { href: string }) {
   if (!href) return <span className="text-gray-500">来源待补充</span>;
@@ -122,13 +124,13 @@ export default function ExchangeRulesPage() {
           <h1 className="max-w-3xl text-3xl font-bold tracking-tight text-white sm:text-5xl">手续费与特殊规则</h1>
           <p className="mt-5 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">集中查阅交易所产品费率、VIP 资产门槛、特殊交易对优惠、多币种保证金与分红处理方式。</p>
           <div className="mt-7 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">资料快照 · 2026-12-06</span>
+            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">资料快照 · 2026-12-17</span>
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-gray-300">非实时数据 · 请以交易所最新规则为准</span>
           </div>
         </div>
 
         <nav aria-label="页面目录" className="my-8 flex flex-wrap gap-2">
-          {[["#comparison", "基础与 10 万美元对比"], ["#cex", "中心化交易所"], ["#dex", "永续 DEX"], ["#collateral", "保证金资产"], ["#dividends", "分红处理"]].map(([href, label], index) => (
+          {[["#comparison", "基础与 10 万美元对比"], ["#cex", "中心化交易所"], ["#dex", "永续 DEX"], ["#collateral", "多币种保证金"], ["#dividends", "分红处理"]].map(([href, label], index) => (
             <a key={href} href={href} className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm text-gray-300 transition-colors hover:border-blue-400/40 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"><span className="mr-2 font-mono text-xs text-blue-400">0{index + 1}</span>{label}</a>
           ))}
         </nav>
@@ -172,13 +174,13 @@ export default function ExchangeRulesPage() {
 
         <section id="collateral" className="mb-16 scroll-mt-6">
           <p className="mb-2 font-mono text-xs tracking-widest text-blue-400">04 / COLLATERAL</p>
-          <h2 className="text-2xl font-semibold text-white">永续 DEX 保证金资产</h2>
-          <p className="mb-5 mt-2 text-sm leading-6 text-gray-400">多币种保证金支持情况及限制以交易所说明为准；未提供不等于不支持。</p>
+          <h2 className="text-2xl font-semibold text-white">交易所多币种保证金支持资产</h2>
+          <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">中心化交易所与永续 DEX 的多币种保证金 / 抵押资产支持情况及限制以官方说明为准；折扣率（haircut / 抵押率）会动态调整，未提供不等于不支持。</p>
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <caption className="sr-only">永续 DEX 多币种保证金资产</caption>
-              <thead className="bg-white/[0.04] text-xs text-gray-400"><tr><th scope="col" className="px-5 py-4 font-medium">交易所</th><th scope="col" className="px-5 py-4 font-medium">可用资产与限制</th><th scope="col" className="px-5 py-4 font-medium">来源</th></tr></thead>
-              <tbody className="divide-y divide-white/5">{dex.map((venue, index) => <tr key={`${venue.name}-${index}`} className="align-top"><th scope="row" className="whitespace-nowrap px-5 py-4 font-medium text-white">{venue.name}</th><td className="px-5 py-4 leading-6 text-gray-300">{venue.collateral || "资料待补充"}</td><td className="whitespace-nowrap px-5 py-4 text-xs"><Source href={venue.collateralSource || ""} /></td></tr>)}</tbody>
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <caption className="sr-only">交易所多币种保证金支持资产</caption>
+              <thead className="bg-white/[0.04] text-xs text-gray-400"><tr><th scope="col" className="px-5 py-4 font-medium">交易所</th><th scope="col" className="px-5 py-4 font-medium">类型</th><th scope="col" className="px-5 py-4 font-medium">可用资产与限制</th><th scope="col" className="px-5 py-4 font-medium">来源</th></tr></thead>
+              <tbody className="divide-y divide-white/5">{collateralRows.map(({ venue, kind }, index) => <tr key={`${venue.name}-${index}`} className="align-top"><th scope="row" className="whitespace-nowrap px-5 py-4 font-medium text-white">{venue.name}</th><td className="whitespace-nowrap px-5 py-4 text-gray-400">{kind}</td><td className="px-5 py-4 leading-6 text-gray-300">{venue.collateral || "资料待补充"}</td><td className="whitespace-nowrap px-5 py-4 text-xs"><Source href={venue.collateralSource || ""} /></td></tr>)}</tbody>
             </table>
           </div>
         </section>

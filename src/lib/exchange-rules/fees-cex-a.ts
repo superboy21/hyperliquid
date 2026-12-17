@@ -106,6 +106,8 @@ export const cexA: Venue[] = [
       tier: `VIP ${i + 1}`,
       assetThreshold: `钱包资产路径：≥${bnb} BNB 且钱包资产 ≥${['100,000', '200,000', '1,000,000', '6,000,000', '50,000,000', '100,000,000', '200,000,000', '500,000,000', '1,000,000,000'][i]} USD；其他资格路径见官网。`,
     })),
+    collateral: '支持两种多币种模式。① U 本位永续「多资产模式」（仅全仓）：支持 USDT、USDC、FDUSD、USD1、U、BFUSD、LDUSDT、RWUSD、BNFCR、BTC、ETH、BNB、SOL、XRP、ADA、DOT 作为保证金，按抵押率折算（USDT/USDC 99.99%、BNFCR 100%、FDUSD 98.9%、USD1/U 99%、LDUSDT/BFUSD/RWUSD 99.9%、BTC/ETH/BNB 95%）；各资产有按 VIP 分级的最大转入量，BNB 计入持仓且可抵扣手续费，负余额达到阈值自动兑换；不适用于币本位和逐仓。② Portfolio Margin / PM Pro 合并杠杆、U 本位与币本位钱包，支持 350+ 资产按阶梯抵押率折算（例如 PM Pro 表中 USDT/USDC/USD 首档 100%、BTC 首档 100% 且超 3,000 万美元后 97.5%/95%、ETH 首档 100% 且超 1,000 万美元后 97.5%/95%）；负资产按 100% 计，PM 与 PM Pro 阶梯不同并受开仓亏损规则影响。比率会调整，以官方实时页面为准。',
+    collateralSource: 'https://www.binance.com/en/support/faq/detail/937b8e81d03f475c8d7a0d42ec381510',
     products: [
       {
         name: '现货 / 杠杆',
@@ -147,6 +149,8 @@ export const cexA: Venue[] = [
   {
     name: 'OKX',
     assetRequirements: okxAssets.map((asset, i) => ({ tier: `VIP ${i + 1}`, assetThreshold: `资产 ≥${asset} USD` })),
+    collateral: '跨币种保证金模式与组合保证金模式下，账户内多种币种按各自折扣率折算为 USD 后共同作为现货杠杆、永续/交割和期权的保证金；可在抵押币种设置中自定义参与跨仓风险共担的币种（USDT 自动启用且不可移除，移除前须还清该币种负债并关闭相关仓位）。折扣率按币种数量分档（例如 USDT 首档 100%、USDC 98%、BTC/ETH 98%、主流币 90%–95%、长尾币 80% 起），逐档递减；新上线币种单独定档。逐仓模式下各币种不跨仓共担，组合保证金模式同样按折扣率与风险单元计算。实际折扣率以官方 Discount rate 页面及 API 为准。',
+    collateralSource: 'https://www.okx.com/trade-market/discountrate',
     products: [
       {
         name: '现货（标准组）',
@@ -177,6 +181,8 @@ export const cexA: Venue[] = [
       { tier: 'VIP 10', assetThreshold: '资产 ≥2,000,000 USD 或14日平均持有 ≥100,000 GT' },
       { tier: 'VIP 14', assetThreshold: '资产 ≥30,000,000 USD 或14日平均持有 ≥1,500,000 GT；官方资料存在档位不一致，其他档位未核实，以账户页面为准。' },
     ],
+    collateral: '统一账户的「多币种保证金模式」（账户总资产 ≥500 USD）与「组合保证金模式」（≥10,000 USD）将多种币种的 USD 价值按折扣率折算后作为现货、杠杆、USDT 本位永续及期权保证金，可跨产品抵消盈亏；经典现货模式与单币种保证金模式不支持多币种抵押。组合保证金模式还支持现货对冲，仅覆盖部分永续与期权市场；未列入官方折扣率表的币种默认折扣率为 0。现货简单赚币活期申购可计入保证金；xStocks 等代币化股票按较低折扣率与持有额度计入。各币种折扣率按持有量分档并动态调整。',
+    collateralSource: 'https://www.gate.com/trade/introduction/margin-trading/adjustment-coefficient/unified-trading-account',
     products: [
       {
         name: '现货',

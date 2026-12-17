@@ -48,6 +48,8 @@ export const cexB: Venue[] = [
     assetRequirements: ['100K', '250K', '500K', '1M', '2M'].map((asset, i) => ({
       tier: `VIP ${i + 1}`, assetThreshold: `资产 ≥${asset} USD`,
     })),
+    collateral: '统一交易账户（UTA）的 Cross Margin 与 Portfolio Margin 模式支持 70+ 币种作为抵押资产，按 USD 指数价 × 抵押率折算为保证金余额，覆盖现货、现货杠杆、永续/交割和期权；Isolated 模式为单资产模式，各币种只能用于对应结算合约，不支持跨币种抵押。USDT、USDC、BYUSDT 默认且不可关闭，其他币种可在资产页自定义（关闭前须还清该币种负债；新用户默认仅 USDT/USDC 计入）。抵押率按数量分档，正余额适用折扣、负余额按 100% 计（官方示例：USDT/USDC 100%、BTC/ETH 95%，实际以阶梯表为准）；Portfolio Margin 另按组合净敞口计量。',
+    collateralSource: 'https://www.bybit.com/en/help-center/article/Assets-Collateral-Value-Ratio-List-UTA',
     products: [
       {
         name: '现货（加密货币交易对）', source: bybitSource, notes: `${bybitNotes} ${bybitMnt}`,
@@ -96,6 +98,8 @@ export const cexB: Venue[] = [
       tier: `VIP ${i + 1}`,
       assetThreshold: `资产 ≥${asset} USDT，按当日或30日平均余额${i === 0 ? '；30日平均 BGB 持仓亦为独立途径，门槛动态调整，见 https://www.bitget.com/fee' : ''}。`,
     })),
+    collateral: '统一交易账户（UTA）的「多资产保证金模式」支持 500+ 币种按抵押率折算为 USD，共同作为现货、杠杆、U 本位/USDC 本位/币本位永续保证金并支持跨币种风险对冲；抵押设置可选主流币（USDT、USDC、ADA、BNB、BTC、DOGE、ETH、LINK、LTC、SOL）、全部币种或自定义最多 100 个（USDT 必选不可关闭，USDC 默认开启可关闭）。「稳定币保证金模式」仅 USDT/USDC 共用保证金池且不可自定义；「现货 + 逐仓模式」各仓位独立、不支持抵押设置。抵押率按持有金额分档（例如 BTC 首档 98%、ZRX 示例首档 50%），未启用或抵押率为 0 的资产不计入调整后权益。',
+    collateralSource: 'https://www.bitget.com/support/articles/12560603839176',
     products: [
       {
         name: '现货', source: bitgetSource, notes: `${bitgetNotes} 符合条件的现货启用 BGB 抵扣手续费可额外减免20%。`,
@@ -118,6 +122,8 @@ export const cexB: Venue[] = [
     assetRequirements: krakenAssets.slice(2).map((asset, i) => ({
       tier: `Tier ${i + 3}`, assetThreshold: `合格资产 ≥${asset} USD；仅适用于标准现货及期货，地区限制以官网为准。`,
     })),
+    collateral: 'Derivatives 的 Multi-M（线性多抵押）钱包支持多币种抵押并统一按 USD 计价，可跨仓或逐仓；非 USD 资产收 haircut：法币 AUD/GBP/CAD/EUR/USD 0%，USDC/USDT 0.5%，USDG/EURC 1%，DAI/XAUT 10%，BTC/ETH 1%，XRP 5%，SOL/ADA/DOGE/LTC/DOT 7.5%，HYPE 20%，多数山寨币 10%–50%；代币化股票 xStocks 按 10%–30% 且有 USD 抵押上限（SPYx/QQQx $1,000,000，多数 $250,000，GLDx/CRCLx $100,000）。EEA 客户抵押币种表不同（未列 USDT、DAI，USDC 为 0.5%）。非 USD 盈亏与费用可能产生换算费及未覆盖亏损计费；启用 Unified Wallet 可让现货/杠杆/衍生品共享余额，否则需手动转入衍生品钱包。',
+    collateralSource: 'https://support.kraken.com/articles/4843323030164-derivatives-collateral-currencies',
     products: [
       {
         name: '现货', source: krakenSource, notes: '等级取30日现货、期货成交量或合格资产中最优者；加拿大、美国和新西兰客户的期货不参与跨产品等级计算。稳定币、外汇及锚定代币交易对另有费率。',
