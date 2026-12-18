@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { dividends } from "./dividends";
+import { interestRules, interestTiers } from "./interest";
 import { getAssetRequirements } from "./asset-requirements";
 import { buildFeeComparison } from "./comparison";
 import { groupFeeProducts } from "./fee-groups";
@@ -96,6 +97,32 @@ describe("exchange rules catalog", () => {
       expect(venue.collateral).toBeTruthy();
       expect(new URL(venue.collateralSource ?? "").protocol).toBe("https:");
     }
+  });
+
+  test("distinguishes USDT and USDC loss allowances from wallet deficits and unknown limits", () => {
+    expect(new Set(interestRules.map(({ venue }) => venue))).toEqual(
+      new Set(["OKX", "Binance", "Bitget", "Hyperliquid", "Kraken", "Lighter"]),
+    );
+    for (const row of interestRules) {
+      expect(new URL(row.source).protocol).toBe("https:");
+      expect(row.usdt.trim()).not.toBe("");
+      expect(row.usdc.trim()).not.toBe("");
+    }
+    const rule = (name: string) => interestRules.find(({ venue }) => venue === name)!;
+    expect(rule("OKX")).toMatchObject({ usdt: "20,000 + USDC 全仓正权益", usdc: "5,000" });
+    expect(rule("Binance")).toMatchObject({ usdt: "1,000（负余额）", usdc: "1,000（负余额）" });
+    expect(interestRules.find(({ mode }) => mode.includes("UTA"))).toMatchObject({
+      venue: "Bitget", usdt: "10,000 + USDC 正权益折算值", usdc: "10,000 + USDT 正权益折算值",
+    });
+    expect(interestRules.find(({ mode }) => mode.includes("经典账户"))).toMatchObject({
+      venue: "Bitget", usdt: "20,000", usdc: "不适用",
+    });
+    expect(interestTiers.find(({ tier }) => tier === "VIP 2")).toMatchObject({ binance: "3,000", bitget: "30,000" });
+    expect(interestTiers.find(({ tier }) => tier === "VIP 6")?.bitget).toContain("70,000");
+    expect(interestTiers.at(-1)?.binance).toBe("10,000");
+    expect(rule("Hyperliquid").note).toContain("实际借款");
+    expect(rule("Kraken").note).toMatch(/0 USD.*0\.0025%/);
+    expect(rule("Lighter").note).toContain("尚未确认");
   });
 
   test("keeps tradeXYZ, Lighter and Binance dividend treatment distinct", () => {

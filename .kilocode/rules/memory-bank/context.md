@@ -30,6 +30,8 @@
 
 ## Recently Completed
 
+- [x] **永续浮亏与免息额度（2026-12-19）**：`/exchange-rules#interest` 汇总 OKX、Binance、Bitget、Hyperliquid、Kraken、Lighter 的 USDT / USDC 规则，区分浮亏负债、实际钱包负余额、借款及未覆盖亏损；分列 Bitget 经典账户和 UTA，折叠展示 Binance PM / Bitget UTA 各档额度。资料来自 `src/lib/exchange-rules/interest.ts` 的人工快照，不参与资金费率计算。
+
 - [x] **Bitget / OKX 分红规则复核（2026-12-18）**：更新 Bitget 12 月 12 日生效的扩围规则、结算队列及估算金额提示；OKX 补充合资格大小额现金分红、指数和杠杆 ETF 例外及 STRC 新旧规则关系未确认。分红与普通资金费率历史、公司行动事件 API 和账户实际流水保持区分；未更改资金费率计算。
 
 - [x] **交易所规则页多币种保证金扩展（2026-12-17）**：`/exchange-rules` 的「永续 DEX 保证金资产」改名「交易所多币种保证金支持资产」，新增类型列并补齐 Binance（U 本位多资产模式 + PM/PM Pro）、OKX（跨币种/组合保证金）、Gate（统一账户多币种/组合保证金）、Bybit（UTA Cross/PM）、Bitget（UTA 多资产保证金）、Kraken Pro（Multi-M 多抵押）的抵押资产、比率、模式限制及官方来源；快照日期更新为 2026-12-17。`catalog.test.ts` 改为校验全部 9 家的抵押说明与来源。

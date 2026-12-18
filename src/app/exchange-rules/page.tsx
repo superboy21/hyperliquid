@@ -4,6 +4,7 @@ import { cexA } from "@/lib/exchange-rules/fees-cex-a";
 import { cexB } from "@/lib/exchange-rules/fees-cex-b";
 import { dex } from "@/lib/exchange-rules/fees-dex";
 import { dividends } from "@/lib/exchange-rules/dividends";
+import { interestRules, interestTiers } from "@/lib/exchange-rules/interest";
 import { getAssetRequirements } from "@/lib/exchange-rules/asset-requirements";
 import { buildFeeComparison } from "@/lib/exchange-rules/comparison";
 import { groupFeeProducts } from "@/lib/exchange-rules/fee-groups";
@@ -11,7 +12,7 @@ import type { Venue } from "@/lib/exchange-rules/types";
 
 export const metadata: Metadata = {
   title: "交易所手续费与特殊规则",
-  description: "查阅交易所手续费、VIP 等级门槛、交易所多币种保证金支持资产及分红处理规则。",
+  description: "查阅交易所手续费、VIP 等级门槛、多币种保证金、分红及浮亏与免息额度规则。",
 };
 
 const groups = [
@@ -122,15 +123,15 @@ export default function ExchangeRulesPage() {
           <div aria-hidden="true" className="pointer-events-none absolute -right-16 top-0 h-64 w-64 rounded-full bg-blue-600/10 blur-3xl" />
           <p className="mb-4 text-xs font-semibold tracking-[0.24em] text-blue-400 uppercase">Exchange reference / 交易规则参考</p>
           <h1 className="max-w-3xl text-3xl font-bold tracking-tight text-white sm:text-5xl">手续费与特殊规则</h1>
-          <p className="mt-5 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">集中查阅交易所产品费率、VIP 资产门槛、特殊交易对优惠、多币种保证金与分红处理方式。</p>
+          <p className="mt-5 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">集中查阅交易所产品费率、VIP 资产门槛、特殊交易对优惠、多币种保证金、分红处理及浮亏与免息额度。</p>
           <div className="mt-7 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">资料快照 · 2026-12-17</span>
+            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">最近更新 · 2026-12-19</span>
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-gray-300">非实时数据 · 请以交易所最新规则为准</span>
           </div>
         </div>
 
         <nav aria-label="页面目录" className="my-8 flex flex-wrap gap-2">
-          {[["#comparison", "基础与 10 万美元对比"], ["#cex", "中心化交易所"], ["#dex", "永续 DEX"], ["#collateral", "多币种保证金"], ["#dividends", "分红处理"]].map(([href, label], index) => (
+          {[["#comparison", "基础与 10 万美元对比"], ["#cex", "中心化交易所"], ["#dex", "永续 DEX"], ["#collateral", "多币种保证金"], ["#dividends", "分红处理"], ["#interest", "浮亏与免息额度"]].map(([href, label], index) => (
             <a key={href} href={href} className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm text-gray-300 transition-colors hover:border-blue-400/40 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"><span className="mr-2 font-mono text-xs text-blue-400">0{index + 1}</span>{label}</a>
           ))}
         </nav>
@@ -197,6 +198,32 @@ export default function ExchangeRulesPage() {
               <tbody className="divide-y divide-white/5">{dividends.map((row, index) => <tr key={`${row.name}-${index}`} className="align-top leading-6"><th scope="row" className="whitespace-nowrap px-4 py-4 font-medium text-white">{row.name}</th>{[row.us, row.kr, row.strc, row.hk, row.api].map((value, cellIndex) => <td key={cellIndex} className="max-w-xs px-4 py-4 text-gray-300">{value || "资料待补充"}</td>)}<td className="whitespace-nowrap px-4 py-4 text-xs"><Source href={row.source} /></td></tr>)}</tbody>
             </table>
           </div>
+        </section>
+        <section id="interest" className="mt-16 scroll-mt-6">
+          <p className="mb-2 font-mono text-xs tracking-widest text-blue-400">06 / INTEREST</p>
+          <h2 className="text-2xl font-semibold text-white">浮亏与免息额度</h2>
+          <p className="mt-2 max-w-4xl text-sm leading-6 text-gray-400">永续合约浮盈本身不计息。结算资产不足时，即使尚未平仓，浮亏也可能产生利息。借贷利息与永续资金费分开计算。</p>
+          <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">下表按普通用户列示。OKX 和 Bitget 看浮亏产生的负债，Binance PM 看实际钱包负余额。未公布额度不代表无限免息。</p>
+          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <caption className="sr-only">各交易所普通用户 USDT 与 USDC 免息额度及计息规则</caption>
+              <thead className="bg-white/[0.04] text-xs text-gray-400"><tr><th scope="col" className="px-4 py-4 font-medium">交易所 / 账户模式</th><th scope="col" className="px-4 py-4 font-medium text-blue-300">USDT 免息额度</th><th scope="col" className="px-4 py-4 font-medium text-blue-300">USDC 免息额度</th><th scope="col" className="px-4 py-4 font-medium">计息条件与周期</th><th scope="col" className="px-4 py-4 font-medium">来源</th></tr></thead>
+              <tbody className="divide-y divide-white/5">{interestRules.map((row, index) => <tr key={`${row.venue}-${row.mode}-${index}`} className="align-top leading-6"><th scope="row" className="px-4 py-4 font-medium text-white">{row.venue}<span className="block text-xs font-normal text-gray-400">{row.mode}</span></th><td className="px-4 py-4 text-blue-200">{row.usdt}</td><td className="px-4 py-4 text-blue-200">{row.usdc}</td><td className="max-w-md px-4 py-4 text-gray-300">{row.note}</td><td className="whitespace-nowrap px-4 py-4 text-xs"><Source href={row.source} /></td></tr>)}</tbody>
+            </table>
+          </div>
+          <details className="mt-4 rounded-2xl border border-white/10 bg-gray-900/80">
+            <summary className="cursor-pointer px-5 py-4 text-sm font-medium text-blue-300 marker:text-blue-400 hover:text-blue-200 focus-visible:outline-2 focus-visible:outline-offset-[-4px] focus-visible:outline-blue-300 sm:px-6">查看 VIP 分级免息额度</summary>
+            <div className="border-t border-white/10 px-5 py-5 sm:px-6">
+              <p className="mb-4 text-sm leading-6 text-gray-400">USDT 和 USDC 各享下表额度，不共用。Bitget 列出基础额度，另加另一币种的正权益折算值。</p>
+              <div className="overflow-x-auto rounded-lg border border-white/10">
+                <table className="w-full min-w-[600px] text-left text-sm">
+                  <caption className="sr-only">Binance 与 Bitget VIP 分级免息额度</caption>
+                  <thead className="bg-white/[0.04] text-xs text-gray-400"><tr><th scope="col" className="px-4 py-3 font-medium">等级</th><th scope="col" className="px-4 py-3 font-medium">Binance PM 实际负余额</th><th scope="col" className="px-4 py-3 font-medium">Bitget UTA 浮亏负债</th></tr></thead>
+                  <tbody className="divide-y divide-white/5 text-gray-300">{interestTiers.map((row) => <tr key={row.tier} className="align-top"><th scope="row" className="px-4 py-3 font-medium text-white">{row.tier}</th><td className="px-4 py-3 leading-6">{row.binance}</td><td className="px-4 py-3 leading-6">{row.bitget}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </div>
+          </details>
         </section>
         <footer className="mt-16 border-t border-white/10 pt-6 text-sm text-gray-500">HyperTools · 规则资料仅供参考，交易前请核对官方最新公告。</footer>
       </div>
