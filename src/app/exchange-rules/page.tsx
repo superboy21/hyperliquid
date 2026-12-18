@@ -202,7 +202,7 @@ export default function ExchangeRulesPage() {
         <section id="interest" className="mt-16 scroll-mt-6">
           <p className="mb-2 font-mono text-xs tracking-widest text-blue-400">06 / INTEREST</p>
           <h2 className="text-2xl font-semibold text-white">浮亏与免息额度</h2>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-gray-400">永续合约浮盈本身不计息。结算资产不足时，即使尚未平仓，浮亏也可能产生利息。借贷利息与永续资金费分开计算。</p>
+          <p className="mt-2 max-w-4xl text-sm leading-6 text-gray-400">永续合约浮盈本身不计息。结算资产不足时，即使尚未平仓，浮亏也可能产生利息。多数情况下，同一全仓账户、同一结算币种的总浮盈覆盖总浮亏不会产生浮亏利息；但跨币种、逐仓、已有实际负余额或借款时仍需分别判断，Lighter 规则尚未确认。借贷利息与永续资金费分开计算。</p>
           <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">下表按普通用户列示。OKX 和 Bitget 看浮亏产生的负债，Binance PM 看实际钱包负余额。未公布额度不代表无限免息。</p>
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
             <table className="w-full min-w-[900px] text-left text-sm">

@@ -30,7 +30,7 @@
 
 ## Recently Completed
 
-- [x] **永续浮亏与免息额度（2026-12-19）**：`/exchange-rules#interest` 汇总 OKX、Binance、Bitget、Hyperliquid、Kraken、Lighter 的 USDT / USDC 规则，区分浮亏负债、实际钱包负余额、借款及未覆盖亏损；分列 Bitget 经典账户和 UTA，折叠展示 Binance PM / Bitget UTA 各档额度。资料来自 `src/lib/exchange-rules/interest.ts` 的人工快照，不参与资金费率计算。
+- [x] **永续浮亏与免息额度（2026-12-19）**：`/exchange-rules#interest` 汇总 OKX、Binance、Bitget、Hyperliquid、Kraken、Lighter 的 USDT / USDC 规则，区分浮亏负债、实际钱包负余额、借款及未覆盖亏损；分列 Bitget 经典账户和 UTA，折叠展示 Binance PM / Bitget UTA 各档额度。区块说明注明同一全仓、同币种下总浮盈覆盖总浮亏通常不计息，但跨币种、逐仓、已有实际负余额/借款及 Lighter 未确认规则需分别判断。资料来自 `src/lib/exchange-rules/interest.ts` 的人工快照，不参与资金费率计算。
 
 - [x] **Bitget / OKX 分红规则复核（2026-12-18）**：更新 Bitget 12 月 12 日生效的扩围规则、结算队列及估算金额提示；OKX 补充合资格大小额现金分红、指数和杠杆 ETF 例外及 STRC 新旧规则关系未确认。分红与普通资金费率历史、公司行动事件 API 和账户实际流水保持区分；未更改资金费率计算。
 
