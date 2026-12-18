@@ -106,4 +106,17 @@ describe("exchange rules catalog", () => {
     expect(dividends.find(({ name }) => name === "Binance")?.api).toContain("rateType=Special");
     expect(dividends.find(({ name }) => name.includes("tradeXYZ"))?.api).toContain("仅适用于 tradeXYZ");
   });
+
+  test("records updated Bitget and OKX dividend scope without conflating funding history", () => {
+    const bitget = dividends.find(({ name }) => name === "Bitget")!;
+    expect(bitget.source).toContain("12560603902980");
+    expect(bitget.kr).toContain("合资格");
+    expect(bitget.hk).toContain("合资格");
+    expect(bitget.strc).toContain("有");
+    expect(bitget.api).toContain("独立于普通资金费率");
+    const okx = dividends.find(({ name }) => name === "OKX")!;
+    expect(okx.us).toContain("杠杆 ETF");
+    expect(okx.strc).toContain("尚未确认");
+    expect(okx.api).toContain("账户账单");
+  });
 });

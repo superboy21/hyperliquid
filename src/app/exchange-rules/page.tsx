@@ -189,6 +189,7 @@ export default function ExchangeRulesPage() {
           <p className="mb-2 font-mono text-xs tracking-widest text-blue-400">05 / DIVIDENDS</p>
           <h2 className="text-2xl font-semibold text-white">分红处理</h2>
           <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">不同市场及产品的分红处理可能不同，请结合来源核实。适用分红结算时空头付、多头收；公开历史未见分红不代表账户未结算。表中的 API 指公开历史资金费率接口，并非常规或预测资金费率，也不是账户资金流水。Binance Special 已在项目中计入，请勿重复计算。</p>
+          <p className="mb-5 max-w-4xl text-sm leading-6 text-gray-400">Bitget／OKX 分红规则核对至 2026-12-18。Bitget 新规自 12 月 12 日 20:00（UTC+8）起适用于其后结算的事件；旧规则与新规冲突处已被替代。美股通常在除息前一个交易日盘后结束时结算，实际以结算队列为准；估算金额结算后一般不补差。OKX 小额现金分红调整自 12 月 7 日（UTC）起适用；指数和杠杆 ETF 永续不做现金分红公司行动调整。STRC 的<a className="text-blue-300 underline" href="https://www.okx.com/en-us/help/okx-to-list-perpetual-futures-for-strc-equity" target="_blank" rel="noopener noreferrer">旧上币公告</a>与新规适用范围的关系尚待确认。</p>
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
             <table className="w-full min-w-[900px] text-left text-sm">
               <caption className="sr-only">各交易所分红处理规则</caption>
