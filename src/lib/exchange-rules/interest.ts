@@ -63,10 +63,10 @@ export const interestRules = [
   },
   {
     venue: "Lighter",
-    mode: "统一账户 · 多资产保证金",
+    mode: "统一账户 UTA · 多资产保证金",
     usdt: "不适用（USDC 结算）",
     usdc: "未公布",
-    note: "未见对浮亏单独计息的规定；多资产保证金下 USDC 负余额是否计息尚未确认。",
+    note: "官方未公布浮亏或负 USDC 计息及免息额度，负余额是否计息尚未确认。全仓未实现盈亏合并计入 TAV/TALT，影响保证金与强平；逐仓使用独立 Allocated Margin。资金费按小时结算，公式中的利率项不是借贷利息。",
     source: "https://docs.lighter.xyz/trading/multi-asset-margin",
   },
 ];

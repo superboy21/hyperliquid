@@ -122,7 +122,11 @@ describe("exchange rules catalog", () => {
     expect(interestTiers.at(-1)?.binance).toBe("10,000");
     expect(rule("Hyperliquid").note).toContain("实际借款");
     expect(rule("Kraken").note).toMatch(/0 USD.*0\.0025%/);
+    expect(rule("Lighter")).toMatchObject({ mode: "统一账户 UTA · 多资产保证金", usdt: "不适用（USDC 结算）", usdc: "未公布" });
     expect(rule("Lighter").note).toContain("尚未确认");
+    expect(rule("Lighter").note).toContain("TAV/TALT");
+    expect(rule("Lighter").note).toContain("Allocated Margin");
+    expect(rule("Lighter").note).toContain("不是借贷利息");
   });
 
   test("keeps tradeXYZ, Lighter and Binance dividend treatment distinct", () => {
