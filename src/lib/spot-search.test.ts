@@ -3,6 +3,8 @@ import {
   calculateSpotHistoricalVolatility,
   clearBitgetRealityCache,
   fetchAllSpotMarkets,
+  fetchSpotExchangeMarkets,
+  SEARCH_EXCHANGES,
   fetchSpotDetail,
   filterSpotMarkets,
   getBitgetRealitySymbols,
@@ -29,6 +31,41 @@ const SUNDAY = Date.UTC(2026, 7, 30, 12);
 const MONDAY = Date.UTC(2026, 7, 31, 12);
 
 describe("spot search contracts", () => {
+  test("loads only the requested exchange and propagates failures and cancellation", async () => {
+    const urls: string[] = [];
+    spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      urls.push(String(input));
+      return Response.json([{ symbol: "BTCUSDT", lastPrice: "100" }]);
+    });
+    const rows = await fetchSpotExchangeMarkets("Binance");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].exchange).toBe("Binance");
+    expect(urls.every((url) => url.includes("binance"))).toBe(true);
+    expect(SEARCH_EXCHANGES).toEqual(["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"]);
+    (globalThis.fetch as { mockRestore?: () => void }).mockRestore?.();
+    spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
+    await expect(fetchSpotExchangeMarkets("Binance")).rejects.toThrow();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(fetchSpotExchangeMarkets("Binance", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  test("loads and caches Reality metadata only for Bitget", async () => {
+    const urls: string[] = [];
+    spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("/instruments")) return Response.json({ data: [{ symbol: "RAAPLUSDT", isReality: "yes" }] });
+      return Response.json({ data: [{ symbol: "RAAPLUSDT", lastPr: "100" }] });
+    });
+    const first = await fetchSpotExchangeMarkets("Bitget");
+    const second = await fetchSpotExchangeMarkets("Bitget");
+    expect(first[0].isRealityToken).toBe(true);
+    expect(second[0].isRealityToken).toBe(true);
+    expect(urls.filter((url) => url.includes("/instruments"))).toHaveLength(1);
+    expect(urls.every((url) => url.includes("bitget"))).toBe(true);
+  });
+
   test("detects UTC weekend boundaries without local-time dependence", () => {
     expect(isUtcWeekend(FRIDAY)).toBe(false);
     expect(isUtcWeekend(SATURDAY)).toBe(true);

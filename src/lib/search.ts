@@ -61,6 +61,7 @@ import type { CanonicalFundingRateRow } from "@/lib/types";
 import { calculateHistoricalFundingStatistics } from "./funding-statistics";
 import { fetchKrakenRates, fetchKrakenFunding, fetchKrakenCandles } from "./adapters/kraken";
 import { fetchAsterRates, fetchAsterFunding, fetchAsterCandles, fetchAsterOpenInterest } from "./adapters/aster";
+import type { SpotExchangeName } from "./spot-search";
 
 // ==================== Interfaces ====================
 
@@ -349,92 +350,64 @@ export function computeAvgFundingRate2d(
 export interface SearchRateDependencies {
   fetchHyperliquidRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   fetchGateioRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
-  fetchBinanceRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
+  fetchBinanceRates?: (signal?: AbortSignal, onPartial?: () => void) => Promise<SearchExchangeRate[]>;
   fetchOkxRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
-  fetchBitgetRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
-  fetchBybitRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
+  fetchBitgetRates?: (signal?: AbortSignal, onPartial?: () => void) => Promise<SearchExchangeRate[]>;
+  fetchBybitRates?: (signal?: AbortSignal, onPartial?: () => void) => Promise<SearchExchangeRate[]>;
   fetchKrakenRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   fetchAsterRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   lighterFetch?: typeof lighterFetch;
+}
+
+export async function fetchPerpExchangeRates(
+  exchange: SpotExchangeName,
+  signal?: AbortSignal,
+  dependencies: SearchRateDependencies = {},
+): Promise<{ rows: SearchExchangeRate[]; partial: boolean }> {
+  throwIfAborted(signal);
+  let partial = false;
+  const onPartial = () => { partial = true; };
+  let rows: SearchExchangeRate[];
+  switch (exchange) {
+    case "Hyperliquid": rows = await (dependencies.fetchHyperliquidRates ?? fetchHyperliquidRates)(signal); break;
+    case "Gate.io": rows = await (dependencies.fetchGateioRates ?? fetchGateioRates)(signal); break;
+    case "Binance": rows = dependencies.fetchBinanceRates
+      ? await dependencies.fetchBinanceRates(signal, onPartial)
+      : await fetchBinanceRates(signal, undefined, undefined, onPartial); break;
+    case "Lighter": rows = await fetchLighterRates(dependencies.lighterFetch ?? lighterFetch, signal); break;
+    case "OKX": rows = await (dependencies.fetchOkxRates ?? fetchOkxRates)(signal); break;
+    case "Bitget": rows = dependencies.fetchBitgetRates
+      ? await dependencies.fetchBitgetRates(signal, onPartial)
+      : await fetchBitgetRates(signal, undefined, onPartial); break;
+    case "Bybit": rows = dependencies.fetchBybitRates
+      ? await dependencies.fetchBybitRates(signal, onPartial)
+      : await fetchBybitRates(signal, undefined, onPartial); break;
+    case "Kraken": rows = await (dependencies.fetchKrakenRates ?? fetchKrakenRates)(signal); break;
+    case "Aster": rows = await (dependencies.fetchAsterRates ?? fetchAsterRates)(signal); break;
+  }
+  throwIfAborted(signal);
+  return { rows, partial };
 }
 
 export async function fetchAllRates(
   dependencies: SearchRateDependencies = {},
   signal?: AbortSignal,
 ): Promise<SearchExchangeRate[]> {
-  const fetchHyperliquid = dependencies.fetchHyperliquidRates ?? fetchHyperliquidRates;
-  const fetchGateio = dependencies.fetchGateioRates ?? fetchGateioRates;
-  const fetchBinance = dependencies.fetchBinanceRates ?? fetchBinanceRates;
-  const fetchLighter = dependencies.lighterFetch ?? lighterFetch;
-  const fetchOkx = dependencies.fetchOkxRates ?? fetchOkxRates;
-  const fetchBitget = dependencies.fetchBitgetRates ?? fetchBitgetRates;
-  const fetchBybit = dependencies.fetchBybitRates ?? fetchBybitRates;
-
-  const fetchKraken = dependencies.fetchKrakenRates ?? (Object.keys(dependencies).length ? async () => [] : fetchKrakenRates);
-  const fetchAster = dependencies.fetchAsterRates ?? (Object.keys(dependencies).length ? async () => [] : fetchAsterRates);
-  const [hyperliquidRates, gateioRates, binanceRates, lighterRates, okxRates, bitgetRates, bybitRates, krakenRates, asterRates] = await Promise.allSettled([
-    fetchHyperliquid(signal),
-    fetchGateio(signal),
-    fetchBinance(signal),
-    fetchLighterRates(fetchLighter, signal),
-    fetchOkx(signal),
-    fetchBitget(signal),
-    fetchBybit(signal),
-    fetchKraken(signal),
-    fetchAster(signal),
-  ]);
+  const exchanges: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
+  const aggregateDependencies = Object.keys(dependencies).length ? {
+    ...dependencies,
+    fetchKrakenRates: dependencies.fetchKrakenRates ?? (async () => []),
+    fetchAsterRates: dependencies.fetchAsterRates ?? (async () => []),
+  } : dependencies;
+  const settled = await Promise.allSettled(exchanges.map((exchange) => fetchPerpExchangeRates(exchange, signal, aggregateDependencies)));
 
   throwIfAborted(signal);
 
-  const results: SearchExchangeRate[] = [];
-
-  if (hyperliquidRates.status === "fulfilled") {
-    results.push(...hyperliquidRates.value);
-  } else {
-    console.error("[Search] Hyperliquid fetch failed:", hyperliquidRates.reason);
-  }
-
-  if (gateioRates.status === "fulfilled") {
-    results.push(...gateioRates.value);
-  } else {
-    console.error("[Search] Gate.io fetch failed:", gateioRates.reason);
-  }
-
-  if (binanceRates.status === "fulfilled") {
-    results.push(...binanceRates.value);
-  } else {
-    console.error("[Search] Binance fetch failed:", binanceRates.reason);
-  }
-
-  if (lighterRates.status === "fulfilled") {
-    results.push(...lighterRates.value);
-  } else {
-    console.error("[Search] Lighter fetch failed:", lighterRates.reason);
-  }
-
-  if (okxRates.status === "fulfilled") {
-    results.push(...okxRates.value);
-  } else {
-    console.error("[Search] OKX fetch failed:", okxRates.reason);
-  }
-
-  if (bitgetRates.status === "fulfilled") {
-    results.push(...bitgetRates.value);
-  } else {
-    console.error("[Search] Bitget fetch failed:", bitgetRates.reason);
-  }
-
-  if (bybitRates.status === "fulfilled") {
-    results.push(...bybitRates.value);
-  } else {
-    console.error("[Search] Bybit fetch failed:", bybitRates.reason);
-  }
-
-  if (krakenRates.status === "fulfilled") results.push(...krakenRates.value);
-  else console.error("[Search] Kraken fetch failed:", krakenRates.reason);
-  if (asterRates.status === "fulfilled") results.push(...asterRates.value);
-  else console.error("[Search] Aster fetch failed:", asterRates.reason);
-  return results;
+  return settled.flatMap((result, index) => {
+    if (result.status === "fulfilled") return result.value.rows;
+    console.error(`[Search] ${exchanges[index]} fetch failed:`, result.reason);
+    return [];
+  });
 }
 
 // ==================== Hyperliquid Rates ====================
@@ -498,6 +471,7 @@ export async function fetchBinanceRates(
   signal?: AbortSignal,
   fetchLinear = fetchBinanceSearchRates,
   fetchInverse = fetchBinanceCoinmCanonicalRates,
+  onPartial?: () => void,
 ): Promise<SearchExchangeRate[]> {
   throwIfAborted(signal);
   const [linear, inverse] = await Promise.allSettled([fetchLinear(), fetchInverse(signal)]);
@@ -505,6 +479,7 @@ export async function fetchBinanceRates(
   if (linear.status === "rejected" && inverse.status === "rejected") {
     throw new AggregateError([linear.reason, inverse.reason], "Binance USD-M and COIN-M market lists failed");
   }
+  if (linear.status === "rejected" || inverse.status === "rejected") onPartial?.();
   if (linear.status === "rejected") console.warn("[Search] Binance USD-M market list failed:", linear.reason);
   if (inverse.status === "rejected") console.warn("[Search] Binance COIN-M market list failed:", inverse.reason);
   return [
@@ -641,6 +616,7 @@ export function mapBitgetSearchRate(row: CanonicalFundingRateRow): SearchExchang
 export async function fetchBitgetRates(
   signal?: AbortSignal,
   fetchCategory: typeof fetchBitgetCanonicalRates = fetchBitgetCanonicalRates,
+  onPartial?: () => void,
 ): Promise<SearchExchangeRate[]> {
   throwIfAborted(signal);
   const results = await Promise.allSettled(BITGET_PERP_CATEGORIES.map((category) => fetchCategory(signal, undefined, category)));
@@ -648,6 +624,7 @@ export async function fetchBitgetRates(
   if (results.every((result) => result.status === "rejected")) {
     throw new AggregateError(results.map((result) => result.reason), "Bitget market lists failed");
   }
+  if (results.some((result) => result.status === "rejected")) onPartial?.();
   return results.flatMap((result, index) => {
     if (result.status === "fulfilled") return result.value.map(mapBitgetSearchRate);
     console.warn(`[Search] Bitget ${BITGET_PERP_CATEGORIES[index]} market list failed:`, result.reason);
@@ -685,6 +662,7 @@ export function mapBybitSearchRate(row: CanonicalFundingRateRow): SearchExchange
 export async function fetchBybitRates(
   signal?: AbortSignal,
   fetchCategory: typeof fetchBybitCanonicalRates = fetchBybitCanonicalRates,
+  onPartial?: () => void,
 ): Promise<SearchExchangeRate[]> {
   throwIfAborted(signal);
   const [linear, inverse] = await Promise.allSettled([
@@ -695,6 +673,7 @@ export async function fetchBybitRates(
   if (linear.status === "rejected" && inverse.status === "rejected") {
     throw new AggregateError([linear.reason, inverse.reason], "Bybit linear and inverse market lists failed");
   }
+  if (linear.status === "rejected" || inverse.status === "rejected") onPartial?.();
   if (linear.status === "rejected") console.warn("[Search] Bybit linear market list failed:", linear.reason);
   if (inverse.status === "rejected") console.warn("[Search] Bybit inverse market list failed:", inverse.reason);
   return [

@@ -392,7 +392,7 @@ export function normalizeSpotMarkets(exchange: SpotExchangeName, payload: unknow
   }
 }
 
-const EXCHANGES: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
+export const SEARCH_EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
 
 // ==================== Bitget rToken (Reality Protocol) 识别 ====================
 // rToken 现货（RAAPLUSDT 等）订单经券商路由至美股撮合，ticker BBO 反映真实可成交价，
@@ -429,35 +429,37 @@ export function clearBitgetRealityCache(): void {
   bitgetRealityCache = null;
 }
 
-export async function fetchAllSpotMarkets(signal?: AbortSignal): Promise<SpotMarketRow[]> {
-  const [settled, realitySymbols] = await Promise.all([
-    Promise.allSettled(EXCHANGES.map(async (exchange) => {
-      if (exchange === "Kraken" || exchange === "Aster") {
-        const [pairs, tickers] = await Promise.all([
-          spotFetch(exchange, new URLSearchParams({ action: "instruments" }), { signal }),
-          spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal }),
-        ]);
-        if (!pairs.ok || !tickers.ok) throw new Error(`${exchange} spot list failed`);
-        const instruments = await pairs.json();
-        return normalizeSpotMarkets(exchange, exchange === "Kraken"
-          ? { pairs: instruments, tickers: await tickers.json() }
-          : { instruments, tickers: await tickers.json() });
-      }
-      const response = await spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal });
-      if (!response.ok) throw new Error(`${exchange} spot list failed (${response.status})`);
-      return normalizeSpotMarkets(exchange, await response.json());
-    })),
-    getBitgetRealitySymbols(signal),
+export async function fetchSpotExchangeMarkets(exchange: SpotExchangeName, signal?: AbortSignal): Promise<SpotMarketRow[]> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  const load = async () => {
+    if (exchange === "Kraken" || exchange === "Aster") {
+      const [pairs, tickers] = await Promise.all([
+        spotFetch(exchange, new URLSearchParams({ action: "instruments" }), { signal }),
+        spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal }),
+      ]);
+      if (!pairs.ok || !tickers.ok) throw new Error(`${exchange} spot list failed`);
+      const instruments = await pairs.json();
+      return normalizeSpotMarkets(exchange, exchange === "Kraken"
+        ? { pairs: instruments, tickers: await tickers.json() }
+        : { instruments, tickers: await tickers.json() });
+    }
+    const response = await spotFetch(exchange, new URLSearchParams({ action: "list" }), { signal });
+    if (!response.ok) throw new Error(`${exchange} spot list failed (${response.status})`);
+    return normalizeSpotMarkets(exchange, await response.json());
+  };
+  const [rows, realitySymbols] = await Promise.all([
+    load(),
+    exchange === "Bitget" ? getBitgetRealitySymbols(signal) : Promise.resolve(null),
   ]);
   if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-  return settled.flatMap((result, index) => {
-    if (result.status !== "fulfilled") return [];
-    const rows = result.value;
-    if (EXCHANGES[index] === "Bitget") {
-      for (const row of rows) row.isRealityToken = realitySymbols.has(row.rawSymbol);
-    }
-    return rows;
-  });
+  if (realitySymbols) for (const row of rows) row.isRealityToken = realitySymbols.has(row.rawSymbol);
+  return rows;
+}
+
+export async function fetchAllSpotMarkets(signal?: AbortSignal): Promise<SpotMarketRow[]> {
+  const settled = await Promise.allSettled(SEARCH_EXCHANGES.map((exchange) => fetchSpotExchangeMarkets(exchange, signal)));
+  if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  return settled.flatMap((result) => result.status === "fulfilled" ? result.value : []);
 }
 
 export function calculateSpotHistoricalVolatility(candles: readonly Pick<SpotCandlePoint, "close">[]): number | null {

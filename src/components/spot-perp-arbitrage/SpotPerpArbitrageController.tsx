@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  fetchAllRates,
   fetchDetailForSymbol,
   hydrateSearchAsterOpenInterest,
   hydrateSearchBinanceOpenInterest,
@@ -11,7 +10,7 @@ import {
   type SearchExchangeRate,
 } from "@/lib/search";
 import {
-  fetchAllSpotMarkets,
+  SEARCH_EXCHANGES,
   fetchSpotDetail,
   isBitgetRealityWeekend,
   type SpotDetailResult,
@@ -56,6 +55,7 @@ import {
   loadMarketCandles,
   marketDisplaySymbol,
   marketId,
+  parseArbitrageQuery,
   searchArbitrageMarkets,
   selectPendingAsterOpenInterestTargets,
   selectPendingBinanceOpenInterestTargets,
@@ -103,6 +103,9 @@ import SearchCandlesChart from "@/components/search/SearchCandlesChart";
 import ComboSearchCandlesChart from "@/components/search/ComboSearchCandlesChart";
 import SpotSearchCandlesChart from "@/components/spot-perp-arbitrage/SpotSearchCandlesChart";
 import ArbitrageMarketTable from "./ArbitrageMarketTable";
+import MarketSourceStatus from "./MarketSourceStatus";
+import { INITIAL_MARKET_SOURCES, incompleteSearchMessage, startMarketSources } from "@/lib/spot-perp-arbitrage/market-sources";
+import { createMarketLane, createMarketStream, type StartMarketWork } from "@/lib/spot-perp-arbitrage/market-stream";
 import StrategyRecommendations from "./StrategyRecommendations";
 import SpotContainingCombinationChart from "./SpotContainingCombinationChart";
 import MixedAnalyticsDashboard from "./MixedAnalyticsDashboard";
@@ -111,7 +114,6 @@ import LiveOrderBookPanel, { preferenceForTargetChange, resolveLiveBookTarget, s
 import CombinationOrderBookPanel, { EMPTY_COMBINATION_PREFERENCE, combinationPreferenceKey, preferenceForCombinationChange, shouldShowCombinationToggle, type CombinationBookPreference } from "./CombinationOrderBookPanel";
 import { CombinationWeightControls, DEFAULT_PAIR_FIT_WINDOW_SPEC, fitWindowPreset, fitWindowSetEnd, fitWindowSetStart, fitWindowUnavailableCopy, resolvePairModelSpec, resolvePairTradeEntryTime, selectedEntryTime, useCombinationWeighting, type PairTradeEntryChoice } from "./CombinationWeightControls";
 
-type UniverseState = "loading" | "ready" | "error";
 type SpreadMode = "top" | "impact";
 type PremiumIndexMode = "adaptive" | "manual";
 type ChartPayload =
@@ -229,8 +231,6 @@ function CurrencyPicker<T extends string>({ id, label, emptyHint, options, label
   );
 }
 
-const ALL_EXCHANGES: ArbitrageExchange[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
-
 const DEFAULT_STRATEGY_DRAFT: StrategyDraftSettings = {
   minGross: String(DEFAULT_STRATEGY_SETTINGS.minGross),
   maxGross: String(DEFAULT_STRATEGY_SETTINGS.maxGross),
@@ -336,41 +336,26 @@ function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-function wait(delayMs: number, signal: AbortSignal): Promise<void> {
-  if (delayMs <= 0) return Promise.resolve();
-  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(done, delayMs);
-    function done() {
-      signal.removeEventListener("abort", aborted);
-      resolve();
-    }
-    function aborted() {
-      window.clearTimeout(timer);
-      signal.removeEventListener("abort", aborted);
-      resolve();
-    }
-    signal.addEventListener("abort", aborted, { once: true });
-  });
+function useMarketStream(scope: object, markets: readonly ArbitrageMarket[], start: StartMarketWork) {
+  const stream = useRef<ReturnType<typeof createMarketStream> | null>(null);
+  useEffect(() => {
+    const session = createMarketStream(start);
+    stream.current = session;
+    return session.abort;
+  }, [scope, start]);
+  useEffect(() => {
+    stream.current?.update(markets);
+  }, [markets, scope, start]);
+  return stream;
 }
 
-async function runBounded<T>(
-  values: readonly T[],
-  concurrency: number,
-  signal: AbortSignal,
-  worker: (value: T) => Promise<void>,
-  delayMs = 0,
-): Promise<void> {
-  let cursor = 0;
-  const run = async () => {
-    while (!signal.aborted && cursor < values.length) {
-      const value = values[cursor++];
-      await worker(value);
-      if (!signal.aborted && delayMs > 0) await wait(delayMs, signal);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, run));
+function markLoading(current: Set<string>, batch: readonly ArbitrageMarket[]) {
+  const next = new Set(current);
+  for (const market of batch) next.add(marketId(market));
+  return next;
 }
+
+const NO_MARKETS: readonly ArbitrageMarket[] = [];
 
 function perpDetail(detail: DetailResult): MarketTableDetail {
   return {
@@ -462,19 +447,13 @@ export default function SpotPerpArbitrageController() {
   const [marketFilter, setMarketFilter] = useState<MarketKindFilter>("all");
   const [selectedExchanges, setSelectedExchanges] = useState<ReadonlySet<ArbitrageExchange>>(new Set());
   const [universe, setUniverse] = useState<ArbitrageMarket[]>([]);
-  const [perpUniverseState, setPerpUniverseState] = useState<UniverseState>("loading");
-  const [spotUniverseState, setSpotUniverseState] = useState<UniverseState>("loading");
-  const universeGenerationRef = useRef(0);
+  const [marketSources, setMarketSources] = useState(INITIAL_MARKET_SOURCES);
+  const sourceSession = useRef<ReturnType<typeof startMarketSources> | null>(null);
   const universeAbortRef = useRef<AbortController | null>(null);
-  const oiAbortRef = useRef<AbortController | null>(null);
-  const oiGenerationRef = useRef(0);
-  const oiResultContractRef = useRef("");
 
   const [details, setDetails] = useState<Map<string, MarketTableDetail>>(new Map());
   const [detailLoading, setDetailLoading] = useState<Set<string>>(new Set());
   const [detailErrors, setDetailErrors] = useState<Set<string>>(new Set());
-  const detailAbortRef = useRef<AbortController | null>(null);
-  const detailGenerationRef = useRef(0);
 
   const [spreadMode, setSpreadMode] = useState<SpreadMode>("top");
   const [impactNotional, setImpactNotional] = useState(DEFAULT_IMPACT_NOTIONAL);
@@ -485,7 +464,6 @@ export default function SpotPerpArbitrageController() {
   const [impactResults, setImpactResults] = useState<Map<string, ImpactSpreadDetailResult>>(new Map());
   const [impactLoading, setImpactLoading] = useState<Set<string>>(new Set());
   const [impactErrors, setImpactErrors] = useState<Set<string>>(new Set());
-  const impactAbortRef = useRef<AbortController | null>(null);
 
   const [strategyOpen, setStrategyOpen] = useState(false);
   const [strategyExcludedMarketIds, setStrategyExcludedMarketIds] = useState<Set<string>>(new Set());
@@ -505,9 +483,8 @@ export default function SpotPerpArbitrageController() {
   const [officialPremiumResults, setOfficialPremiumResults] = useState<Map<string, number | null>>(new Map());
   const [premiumIndexLoading, setPremiumIndexLoading] = useState<Set<string>>(new Set());
   const [premiumIndexErrors, setPremiumIndexErrors] = useState<Set<string>>(new Set());
-  const premiumIndexAbortRef = useRef<AbortController | null>(null);
 
-  // 手动刷新：点击刷新按钮后重拉市场列表，并通过 markets 引用变化级联重算详情/买卖价差/溢价指数。
+  // 手动刷新创建新的请求范围；同一轮中陆续到达的市场共享各自的并发队列。
   const [refreshTick, setRefreshTick] = useState(0);
 
   // 盘口数据源模式：RPI（默认，含 RPI 订单）或普通（剔除 RPI）。
@@ -548,34 +525,13 @@ export default function SpotPerpArbitrageController() {
   const [btcSource, setBtcSource] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    const generation = ++universeGenerationRef.current;
     const controller = new AbortController();
     universeAbortRef.current = controller;
-    setPerpUniverseState("loading");
-    setSpotUniverseState("loading");
-    void Promise.allSettled([
-      fetchAllRates({}, controller.signal),
-      fetchAllSpotMarkets(controller.signal),
-    ]).then(([perpResult, spotResult]) => {
-      if (controller.signal.aborted || generation !== universeGenerationRef.current) return;
-      const markets: ArbitrageMarket[] = [];
-      if (perpResult.status === "fulfilled") {
-        markets.push(...perpResult.value.map(asPerpMarket));
-        setPerpUniverseState("ready");
-      } else {
-        setPerpUniverseState("error");
-      }
-      if (spotResult.status === "fulfilled") {
-        markets.push(...spotResult.value.map(asSpotMarket));
-        setSpotUniverseState("ready");
-      } else {
-        setSpotUniverseState("error");
-      }
-      setUniverse(markets);
-    });
+    sourceSession.current = startMarketSources(controller.signal, setMarketSources, setUniverse);
     return () => {
       controller.abort();
-      if (universeAbortRef.current === controller) universeAbortRef.current = null;
+      sourceSession.current = null;
+      universeAbortRef.current = null;
     };
   }, [refreshTick]);
 
@@ -606,70 +562,47 @@ export default function SpotPerpArbitrageController() {
   );
   const querySettled = query === debouncedQuery;
   const validSearch = querySettled && (searchResult.query.kind === "normal" || searchResult.query.kind === "combo");
-  const resultKey = useMemo(
-    () => searchResult.markets.map((market) => String(marketId(market))).join("|"),
-    [searchResult.markets],
+  const matched = validSearch ? searchResult.markets : NO_MARKETS;
+  const requestScope = useMemo(
+    () => ({ query, marketFilter, spotQuotes, perpSettlement, selectedExchanges, refreshTick }),
+    [query, marketFilter, spotQuotes, perpSettlement, selectedExchanges, refreshTick],
   );
-  const oiResultContract = `${query}\u0000${debouncedQuery}\u0000${spotQuotes.join(",")}\u0000${perpSettlement.join(",")}\u0000${validSearch ? "valid" : "inactive"}\u0000${resultKey}`;
 
-  useEffect(() => {
-    oiAbortRef.current?.abort();
-    const generation = ++oiGenerationRef.current;
-    oiResultContractRef.current = oiResultContract;
-    if (!validSearch || !debouncedQuery.trim()) return;
-
-    const targets = selectPendingBinanceOpenInterestTargets(searchResult.markets);
-    const asterTargets = selectPendingAsterOpenInterestTargets(searchResult.markets);
-    if (targets.length === 0 && asterTargets.length === 0) return;
-    const controller = new AbortController();
-    oiAbortRef.current = controller;
-    const active = () => (
-      !controller.signal.aborted
-      && generation === oiGenerationRef.current
-      && oiResultContract === oiResultContractRef.current
-    );
-
+  const loadOpenInterest = useCallback((batch: readonly ArbitrageMarket[], signal: AbortSignal) => {
+    const targets = selectPendingBinanceOpenInterestTargets(batch);
+    const asterTargets = selectPendingAsterOpenInterestTargets(batch);
     if (targets.length > 0) {
-      void hydrateSearchBinanceOpenInterest(targets, controller.signal)
+      void hydrateSearchBinanceOpenInterest(targets, signal)
         .then((hydration) => {
-          if (!active() || hydration.size === 0) return;
+          if (signal.aborted || hydration.size === 0) return;
           setUniverse((current) => applyBinanceOpenInterestHydration(current, hydration));
         })
         .catch((error) => {
-          if (active() && !isAbortError(error)) {
+          if (!signal.aborted && !isAbortError(error)) {
             console.warn("[SpotPerpArbitrage] Binance OI hydration failed:", error);
           }
         });
     }
     if (asterTargets.length > 0) {
-      void hydrateSearchAsterOpenInterest(asterTargets, controller.signal)
+      void hydrateSearchAsterOpenInterest(asterTargets, signal)
         .then((hydration) => {
-          if (!active() || hydration.size === 0) return;
+          if (signal.aborted || hydration.size === 0) return;
           setUniverse((current) => applyAsterOpenInterestHydration(current, hydration));
         })
         .catch((error) => {
-          if (active() && !isAbortError(error)) {
+          if (!signal.aborted && !isAbortError(error)) {
             console.warn("[SpotPerpArbitrage] Aster OI hydration failed:", error);
           }
         });
     }
-    return () => controller.abort();
-  }, [debouncedQuery, oiResultContract, searchResult.markets, validSearch]);
+  }, []);
 
-  useEffect(() => {
-    detailAbortRef.current?.abort();
-    const generation = ++detailGenerationRef.current;
+  const detailStream = useMarketStream(requestScope, matched, useCallback<StartMarketWork>((controller) => {
     setDetails(new Map());
     setDetailErrors(new Set());
-    if (!validSearch || searchResult.markets.length === 0) {
-      setDetailLoading(new Set());
-      return;
-    }
-
-    const controller = new AbortController();
-    detailAbortRef.current = controller;
-    const active = () => !controller.signal.aborted && generation === detailGenerationRef.current;
-    setDetailLoading(new Set(searchResult.markets.map((market) => String(marketId(market)))));
+    setDetailLoading(new Set());
+    setRpiFallbackMarkets(new Map());
+    const active = () => !controller.signal.aborted;
 
     const finish = (id: string) => {
       if (!active()) return;
@@ -684,9 +617,6 @@ export default function SpotPerpArbitrageController() {
       setDetailErrors((current) => new Set(current).add(id));
     };
 
-    const perpRates = searchResult.markets.flatMap((market) => market.kind === "perp" ? [market.source] : []);
-    const spotRows = searchResult.markets.flatMap((market) => market.kind === "spot" ? [market.source] : []);
-    const lanes = partitionProgressiveDetailRates(perpRates);
     const fetchPerp = async (rate: SearchExchangeRate) => {
       const market = asPerpMarket(rate);
       const id = String(marketId(market));
@@ -736,31 +666,27 @@ export default function SpotPerpArbitrageController() {
       }
     };
 
-    void Promise.all([
-      runBounded(lanes.generic, DETAIL_LANE_PROFILE.generic.concurrency, controller.signal, fetchPerp),
-      runBounded(lanes.lighter, DETAIL_LANE_PROFILE.lighter.concurrency, controller.signal, fetchPerp, DETAIL_LANE_PROFILE.lighter.delayMs),
-      runBounded(lanes.bitget, DETAIL_LANE_PROFILE.bitget.concurrency, controller.signal, fetchPerp),
-      runBounded(lanes.bybit, DETAIL_LANE_PROFILE.bybit.concurrency, controller.signal, fetchPerp),
-      runBounded(lanes.okx, DETAIL_LANE_PROFILE.okx.concurrency, controller.signal, fetchPerp, DETAIL_LANE_PROFILE.okx.delayMs),
-      runBounded(spotRows, 3, controller.signal, fetchSpot),
-    ]);
-    return () => controller.abort();
-  }, [resultKey, searchResult.markets, validSearch]);
+    const enqueuePerp = Object.entries(DETAIL_LANE_PROFILE).map(([name, profile]) => ({
+      name: name as keyof typeof DETAIL_LANE_PROFILE,
+      enqueue: createMarketLane(profile, controller.signal, fetchPerp),
+    }));
+    const enqueueSpot = createMarketLane({ concurrency: 3, delayMs: 0 }, controller.signal, fetchSpot);
+    return (batch) => {
+      loadOpenInterest(batch, controller.signal);
+      setDetailLoading((current) => markLoading(current, batch));
+      const lanes = partitionProgressiveDetailRates(batch.flatMap((m) => m.kind === "perp" ? [m.source] : []));
+      for (const { name, enqueue } of enqueuePerp) enqueue(lanes[name]);
+      enqueueSpot(batch.flatMap((m) => m.kind === "spot" ? [m.source] : []));
+    };
+  }, [loadOpenInterest]));
 
-  useEffect(() => {
-    impactAbortRef.current?.abort();
+  const impactStream = useMarketStream(requestScope, matched, useCallback<StartMarketWork>((controller) => {
     setImpactResults(new Map());
     setImpactErrors(new Set());
     const { spreadMode: mode } = impactParamsRef.current;
     const notional = appliedImpactNotionalRef.current;
-    if ((mode !== "impact" && !strategyOpen) || !validSearch || searchResult.markets.length === 0) {
-      setImpactLoading(new Set());
-      return;
-    }
-    const controller = new AbortController();
-    impactAbortRef.current = controller;
-    const markets = searchResult.markets;
-    setImpactLoading(new Set(markets.map((market) => String(marketId(market)))));
+    setImpactLoading(new Set());
+    if (mode !== "impact" && !strategyOpen) return () => {};
 
     const fetchImpact = async (market: ArbitrageMarket) => {
       const id = String(marketId(market));
@@ -789,27 +715,20 @@ export default function SpotPerpArbitrageController() {
         }
       }
     };
-    void runBounded(markets, 2, controller.signal, fetchImpact, 100);
-    return () => controller.abort();
-  }, [resultKey, searchResult.markets, strategyOpen, validSearch]);
+    const enqueue = createMarketLane({ concurrency: 2, delayMs: 100 }, controller.signal, fetchImpact);
+    return (batch) => {
+      setImpactLoading((current) => markLoading(current, batch));
+      enqueue(batch);
+    };
+  }, [strategyOpen]));
 
-  useEffect(() => {
-    premiumIndexAbortRef.current?.abort();
+  const premiumStream = useMarketStream(requestScope, matched, useCallback<StartMarketWork>((controller) => {
     setPremiumIndexResults(new Map());
     setOfficialPremiumResults(new Map());
     setPremiumIndexErrors(new Set());
     const notional = premiumIndexNotional;
     const mode = premiumIndexMode;
-    if (!validSearch || searchResult.markets.length === 0) {
-      setPremiumIndexLoading(new Set());
-      return;
-    }
-    const controller = new AbortController();
-    premiumIndexAbortRef.current = controller;
-    const markets = searchResult.markets.filter((market) => market.kind === "perp");
-    const krakenMarkets = mode === "adaptive" ? markets.filter((market) => market.source.exchange === "Kraken") : [];
-    const queuedMarkets = mode === "adaptive" ? markets.filter((market) => market.source.exchange !== "Kraken") : markets;
-    setPremiumIndexLoading(new Set(markets.map((market) => String(marketId(market)))));
+    setPremiumIndexLoading(new Set());
 
     const finishPremium = (ids: readonly string[]) => {
       if (!controller.signal.aborted) setPremiumIndexLoading((current) => {
@@ -826,7 +745,7 @@ export default function SpotPerpArbitrageController() {
 
     // Kraken's public ticker is a WS-only premium source. One socket serves all
     // relevant Kraken rows without blocking other venues or manual Impact.
-    if (krakenMarkets.length > 0) {
+    const fetchKraken = (krakenMarkets: Extract<ArbitrageMarket, { kind: "perp" }>[]) => {
       const ids = krakenMarkets.map((market) => String(marketId(market)));
       const symbols = krakenMarkets.flatMap(({ source }) => source.rawSymbol ? [source.rawSymbol] : []);
       void (async () => {
@@ -846,17 +765,16 @@ export default function SpotPerpArbitrageController() {
           finishPremium(ids);
         }
       })();
-    }
+    };
 
     // 自适应模式：Hyperliquid（原生/HIP-3）与 OKX 的全量 premium 只请求一次，供逐市场查表。
-    const ctxPromise = mode === "adaptive" && queuedMarkets.length > 0
-      ? prefetchOfficialPremiumContext(controller.signal) : Promise.resolve(null);
+    let ctxPromise: ReturnType<typeof prefetchOfficialPremiumContext> | undefined;
 
     const fetchPremium = async (market: ArbitrageMarket) => {
       const id = String(marketId(market));
       try {
         if (mode === "adaptive") {
-          const ctx = await ctxPromise;
+          const ctx = await (ctxPromise ??= prefetchOfficialPremiumContext(controller.signal));
           const result = market.kind === "perp" && ctx !== null
             ? await fetchOfficialPremium(market.source, controller.signal, ctx)
             : null;
@@ -876,9 +794,16 @@ export default function SpotPerpArbitrageController() {
         finishPremium([id]);
       }
     };
-    void runBounded(queuedMarkets, 2, controller.signal, fetchPremium, 100);
-    return () => controller.abort();
-  }, [premiumIndexMode, premiumIndexNotional, resultKey, searchResult.markets, validSearch]);
+    const enqueue = createMarketLane({ concurrency: 2, delayMs: 100 }, controller.signal, fetchPremium);
+    return (batch) => {
+      const markets = batch.filter((market) => market.kind === "perp");
+      if (!markets.length) return;
+      setPremiumIndexLoading((current) => markLoading(current, markets));
+      const kraken = mode === "adaptive" ? markets.filter((market) => market.source.exchange === "Kraken") : [];
+      if (kraken.length) fetchKraken(kraken);
+      enqueue(kraken.length ? markets.filter((market) => market.source.exchange !== "Kraken") : markets);
+    };
+  }, [premiumIndexMode, premiumIndexNotional]));
 
   const tableRows = useMemo(() => searchResult.markets.map((market) => {
     const id = String(marketId(market));
@@ -937,14 +862,18 @@ export default function SpotPerpArbitrageController() {
   const hasUnappliedStrategyChanges = impactNotional !== appliedImpactNotional;
 
   const comboMode = searchResult.query.kind === "combo";
+  // Only a change to the selected legs, not another venue arriving, should
+  // restart the candle request and clear the user's time selection.
+  const strategyBuy = strategyChartOverride && searchResult.markets.find((m) => marketId(m) === strategyChartOverride.buyId);
+  const strategySell = strategyChartOverride && searchResult.markets.find((m) => marketId(m) === strategyChartOverride.sellId);
   const effectiveChartPlan = useMemo(
     () => createChartPlan(
-      searchResult.query,
+      parseArbitrageQuery(debouncedQuery),
       selection,
       strategyChartOverride === null ? null : { ...strategyChartOverride, mode: strategyChartMode },
-      searchResult.markets,
+      strategyBuy && strategySell ? [strategyBuy, strategySell] : [],
     ),
-    [searchResult.markets, searchResult.query, selection, strategyChartOverride, strategyChartMode],
+    [debouncedQuery, selection, strategyChartOverride, strategyChartMode, strategyBuy, strategySell],
   );
   // Live-book wiring is resolved in one pure step so identity rules stay
   // testable: render-phase state adjustment below closes a previous target's
@@ -1090,10 +1019,6 @@ export default function SpotPerpArbitrageController() {
 
   useEffect(() => () => {
     universeAbortRef.current?.abort();
-    oiAbortRef.current?.abort();
-    detailAbortRef.current?.abort();
-    impactAbortRef.current?.abort();
-    premiumIndexAbortRef.current?.abort();
     chartAbortRef.current?.abort();
     btcAbortRef.current?.abort();
   }, []);
@@ -1385,19 +1310,22 @@ export default function SpotPerpArbitrageController() {
   // regression itself is unavailable; presets fail closed instead.
   const customBetaApplied = weighting.betaMode === "custom" && selectedPairBeta !== null;
 
-  useEffect(() => {
-    btcAbortRef.current?.abort();
-    setBtcCloses(undefined); setBtcSource(undefined);
-    if (!chartPayload || chartPayload.kind === "single" || !effectiveChartPlan || effectiveChartPlan.kind !== "combo") return;
+  const btcBenchmark = useMemo(() => {
+    if (!combinationPlan) return;
     const isBtc = (market: ArbitrageMarket) => market.kind === "spot"
       ? market.source.baseAsset === "BTC"
       : market.source.symbol === "BTC";
-    const selectedIndex = isBtc(effectiveChartPlan.leg1) ? 1 : isBtc(effectiveChartPlan.leg2) ? 2 : null;
-    const selected = selectedIndex === 1 ? effectiveChartPlan.leg1 : selectedIndex === 2 ? effectiveChartPlan.leg2 : undefined;
-    const fallback = universe.find((market) => market.kind === "spot" && (market.source.exchange === "Binance" || market.source.exchange === "OKX") && market.source.baseAsset === "BTC" && market.source.quoteAsset === "USDT")
+    if (isBtc(combinationPlan.leg1)) return combinationPlan.leg1;
+    if (isBtc(combinationPlan.leg2)) return combinationPlan.leg2;
+    return universe.find((market) => market.kind === "spot" && (market.source.exchange === "Binance" || market.source.exchange === "OKX") && market.source.baseAsset === "BTC" && market.source.quoteAsset === "USDT")
       ?? universe.find((market) => market.kind === "perp" && market.source.exchange === "Binance" && market.source.symbol === "BTC");
-    const market = selected ?? fallback;
-    if (!market) return;
+  }, [combinationPlan, universe]);
+  useEffect(() => {
+    btcAbortRef.current?.abort();
+    setBtcCloses(undefined); setBtcSource(undefined);
+    if (!chartPayload || chartPayload.kind === "single" || !combinationPlan || !btcBenchmark) return;
+    const market = btcBenchmark;
+    const selectedIndex = market === combinationPlan.leg1 ? 1 : market === combinationPlan.leg2 ? 2 : null;
     const controller = new AbortController(); btcAbortRef.current = controller;
     const generation = chartGenerationRef.current;
     const source = `${market.source.exchange} ${market.kind === "spot" ? "Spot" : "Perp"} BTC benchmark`;
@@ -1412,7 +1340,7 @@ export default function SpotPerpArbitrageController() {
       }
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [chartInterval, chartPayload, chartTransportRange, effectiveChartPlan, universe]);
+  }, [chartInterval, chartPayload, chartTransportRange, combinationPlan, btcBenchmark]);
 
   const selectMarket = (market: ArbitrageMarket) => {
     setStrategyChartOverride(null);
@@ -1514,10 +1442,11 @@ export default function SpotPerpArbitrageController() {
     // Cancel all work derived from the old universe before starting the next
     // generation, so stale per-market work cannot overlap the refresh.
     universeAbortRef.current?.abort();
-    detailAbortRef.current?.abort();
-    impactAbortRef.current?.abort();
-    premiumIndexAbortRef.current?.abort();
-    oiAbortRef.current?.abort();
+    detailStream.current?.abort();
+    impactStream.current?.abort();
+    premiumStream.current?.abort();
+    setUniverse([]);
+    setMarketSources(INITIAL_MARKET_SOURCES);
     const nextImpactNotional = impactNotionalRef.current;
     appliedImpactNotionalRef.current = nextImpactNotional;
     setAppliedImpactNotional(nextImpactNotional);
@@ -1552,11 +1481,12 @@ export default function SpotPerpArbitrageController() {
     if (!query.trim()) return "在关键词前加 = 可精确搜索，例如 =ETH；输入 =ETH/=BTC 查找两组市场，再选两条腿计算比率。";
     if (!querySettled) return "正在筛选现货与永续市场…";
     if (searchResult.query.kind === "invalid") return "请输入有效关键词：= 后必须有内容；组合查询用一个 “-” 或 “/” 分隔两个关键词，例如 =ETH/=BTC。";
-    if (perpUniverseState === "loading" || spotUniverseState === "loading") return "市场列表仍在后台加载，结果会自动补充。";
-    if (searchResult.markets.length === 0) return marketFilter !== "all"
+    if (searchResult.markets.length > 0) return null;
+    const incomplete = incompleteSearchMessage(marketSources, selectedExchanges, marketFilter, spotQuotes.length > 0, perpSettlement.length > 0);
+    if (incomplete) return incomplete;
+    return marketFilter !== "all"
       ? `没有找到与“${query.trim()}”匹配的${marketFilter === "spot" ? "现货" : "永续"}市场，请尝试其他关键词或调整市场类型、报价币、结算币和交易所选择。`
       : `没有找到与“${query.trim()}”匹配的市场，请尝试币种简称或调整报价币、结算币和交易所选择。`;
-    return null;
   })();
 
   const selectedTitle = effectiveChartPlan?.kind === "combo"
@@ -1608,7 +1538,7 @@ export default function SpotPerpArbitrageController() {
         <div className="mt-2 flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500" aria-live="polite">
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="交易所筛选：可多选，未选择表示全部交易所">
             <span className="mr-1 text-gray-500">交易所（可多选；未选择表示全部）</span>
-            {ALL_EXCHANGES.map((exchange) => {
+            {SEARCH_EXCHANGES.map((exchange) => {
               const selected = selectedExchanges.has(exchange);
               return (
                 <button
@@ -1624,8 +1554,7 @@ export default function SpotPerpArbitrageController() {
               );
             })}
           </div>
-          <span>Perp：{perpUniverseState === "loading" ? "加载中" : perpUniverseState === "error" ? "不可用" : "已就绪"}</span>
-          <span>Spot：{spotUniverseState === "loading" ? "加载中" : spotUniverseState === "error" ? "不可用" : "已就绪"}</span>
+          <MarketSourceStatus sources={marketSources} onRetry={(source) => void sourceSession.current?.retry(source)} />
           {validSearch && searchResult.markets.length > 0 && (
             <>
               <span className="text-gray-400">{searchResult.markets.length} 个匹配市场</span>
@@ -1678,7 +1607,6 @@ export default function SpotPerpArbitrageController() {
               ⚠ RPI 盘口不可用，{rpiFallbackMarkets.size} 个市场已回退普通盘口
             </span>
           )}
-          {(perpUniverseState === "error" || spotUniverseState === "error") && <span className="text-amber-400">部分市场源不可用，仍可使用已加载结果。</span>}
         </div>
       </section>
 

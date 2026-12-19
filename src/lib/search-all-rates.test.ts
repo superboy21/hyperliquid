@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { fetchAllRates, type SearchExchangeRate, type SearchRateDependencies } from "./search";
+import { fetchAllRates, fetchPerpExchangeRates, fetchBinanceRates, fetchBitgetRates, fetchBybitRates, type SearchExchangeRate, type SearchRateDependencies } from "./search";
+import type { CanonicalFundingRateRow } from "./types";
 
 function canonical(
   exchange: SearchExchangeRate["exchange"],
@@ -248,5 +249,62 @@ describe("fetchAllRates integration", () => {
     const load = fetchAllRates(dependencies, controller.signal);
     controller.abort(new DOMException("cancelled", "AbortError"));
     await expect(load).rejects.toMatchObject({ name: "AbortError" });
+  });
+});
+
+describe("single exchange perp loading", () => {
+  test("isolates the selected dependency, forwards signal, and propagates failures", async () => {
+    const signal = new AbortController().signal;
+    const calls: string[] = [];
+    const dependencies: SearchRateDependencies = {
+      fetchGateioRates: async (received) => {
+        expect(received).toBe(signal);
+        calls.push("Gate.io");
+        return [canonical("Gate.io", "BTC", "BTC_USDT")];
+      },
+      fetchBinanceRates: async () => { calls.push("Binance"); throw new Error("down"); },
+    };
+    expect(await fetchPerpExchangeRates("Gate.io", signal, dependencies)).toMatchObject({ partial: false, rows: [{ exchange: "Gate.io" }] });
+    expect(calls).toEqual(["Gate.io"]);
+    await expect(fetchPerpExchangeRates("Binance", signal, dependencies)).rejects.toThrow("down");
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(fetchPerpExchangeRates("Gate.io", aborted.signal, dependencies)).rejects.toMatchObject({ name: "AbortError" });
+    expect(calls).toEqual(["Gate.io", "Binance"]);
+  });
+
+  test("reports known partial category failures while retaining successful rows", async () => {
+    const row = { ...canonical("Bitget", "BTC", "BTCUSDT"), fundingIntervalSeconds: 28800 } as unknown as CanonicalFundingRateRow;
+    const failed = async () => { throw new Error("category down"); };
+    const dependencies: SearchRateDependencies = {
+      fetchBinanceRates: (signal, onPartial) => fetchBinanceRates(signal, async () => [canonical("Binance", "BTC", "BTCUSDT")], failed, onPartial),
+      fetchBitgetRates: (signal, onPartial) => fetchBitgetRates(signal, async (_signal, _fetch, category) => {
+        if (category === "USDC-FUTURES") throw new Error("category down");
+        return [row];
+      }, onPartial),
+      fetchBybitRates: (signal, onPartial) => fetchBybitRates(signal, async (_signal, _fetch, category) => {
+        if (category === "inverse") throw new Error("category down");
+        return [row];
+      }, onPartial),
+    };
+    for (const exchange of ["Binance", "Bitget", "Bybit"] as const) {
+      const result = await fetchPerpExchangeRates(exchange, undefined, dependencies);
+      expect(result.partial).toBe(true);
+      expect(result.rows.length).toBeGreaterThan(0);
+      expect(result.rows.every((item) => item.exchange === exchange)).toBe(true);
+    }
+    const allFail: SearchRateDependencies = {
+      fetchBinanceRates: (signal, onPartial) => fetchBinanceRates(signal, failed, failed, onPartial),
+      fetchBitgetRates: (signal, onPartial) => fetchBitgetRates(signal, failed, onPartial),
+      fetchBybitRates: (signal, onPartial) => fetchBybitRates(signal, failed, onPartial),
+    };
+    for (const exchange of ["Binance", "Bitget", "Bybit"] as const) {
+      await expect(fetchPerpExchangeRates(exchange, undefined, allFail)).rejects.toThrow();
+    }
+    const complete = await fetchPerpExchangeRates("Bybit", undefined, {
+      fetchBybitRates: (signal, onPartial) => fetchBybitRates(signal, async () => [row], onPartial),
+    });
+    expect(complete.partial).toBe(false);
+    expect(complete.rows).toHaveLength(2);
   });
 });
