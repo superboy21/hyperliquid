@@ -30,6 +30,7 @@ import {
   pairWeightedFundingTooltipLines,
 } from "@/lib/spot-perp-arbitrage/pair-funding-lane";
 import { alignedPairCloses } from "@/lib/spot-perp-arbitrage/pair-adapter";
+import { pairAxisPointerLabel } from "@/lib/spot-perp-arbitrage/pair-axis-pointer";
 import { formatRawPriceAxis, pairTradeUnavailableReason, selectionFromPlotPixelX } from "@/components/spot-perp-arbitrage/CombinationWeightControls";
 
 // ==================== Types ====================
@@ -950,7 +951,7 @@ export default function ComboSearchCandlesChart({
         { type: "slider", xAxisIndex: axes, bottom: 3, height: 15, borderColor: "#374151", fillerColor: "rgba(139,92,246,.14)", ...(preservedZoom ? { startValue: preservedZoom.startIndex, endValue: preservedZoom.endIndex } : {}) },
       ],
       ...(typeof onTimeSelectionChange === "function" || typeof pairViewportChangeRef.current === "function" ? { brush: { brushType: "lineX", brushMode: "single", removeOnClick: false, brushThreshold: 6, xAxisIndex: axes, brushLink: "all" } } : {}),
-      xAxis: axes.map((gridIndex) => ({ type: "category", gridIndex, data: points.map((_point, index) => index), boundaryGap: true, axisLine: { lineStyle: { color: "#4b5563" } }, axisLabel: { show: gridIndex === axes.length - 1, color: "#9ca3af", formatter: (value: number | string) => labels[Math.round(Number(value))] ?? "", interval: Math.max(0, Math.floor(points.length / 8)), fontSize: 10, margin: 16 } })),
+      xAxis: axes.map((gridIndex) => ({ type: "category", gridIndex, data: points.map((_point, index) => index), boundaryGap: true, axisPointer: { label: { formatter: pairAxisPointerLabel(labels) } }, axisLine: { lineStyle: { color: "#4b5563" } }, axisLabel: { show: gridIndex === axes.length - 1, color: "#9ca3af", formatter: (value: number | string) => labels[Math.round(Number(value))] ?? "", interval: Math.max(0, Math.floor(points.length / 8)), fontSize: 10, margin: 16 } })),
       yAxis: axes.map((gridIndex) => ({
         gridIndex,
         scale: true,
