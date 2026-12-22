@@ -21,7 +21,7 @@ const INTERVAL_MS: Record<string, number> = {
 
 type ActionSpec = { path: string; allowed: readonly string[]; required: readonly string[] };
 const ACTIONS: Record<string, ActionSpec> = {
-  instruments: { path: "/v5/market/instruments-info", allowed: ["cursor", "limit"], required: [] },
+  instruments: { path: "/v5/market/instruments-info", allowed: ["status", "cursor", "limit"], required: [] },
   tickers: { path: "/v5/market/tickers", allowed: [], required: [] },
   "funding-history": { path: "/v5/market/funding/history", allowed: ["symbol", "startTime", "endTime", "limit"], required: ["symbol"] },
   kline: { path: "/v5/market/kline", allowed: ["symbol", "interval", "start", "end", "limit"], required: ["symbol", "interval"] },
@@ -135,6 +135,8 @@ export async function GET(request: NextRequest) {
   const symbol = params.get("symbol");
   if (symbol !== null && !SYMBOL_RE.test(symbol)) return badRequest("Invalid symbol");
   if (symbol !== null && category === "inverse" && getBybitPerpCategory(symbol) !== "inverse") return badRequest("Invalid inverse perpetual symbol");
+  const status = params.get("status");
+  if (status !== null && status !== "Trading" && status !== "PreLaunch") return badRequest("Invalid status");
   const interval = params.get("interval");
   if (interval !== null && !INTERVALS.has(interval)) return badRequest("Invalid interval");
   const cursor = params.get("cursor");
@@ -163,7 +165,6 @@ export async function GET(request: NextRequest) {
 
   const upstream = new URL(spec.path, API_BASE);
   upstream.searchParams.set("category", category);
-  if (actionName === "instruments") upstream.searchParams.set("status", "Trading");
   const values: Record<string, string | null> = {};
   for (const key of spec.allowed) {
     const value = key === "cursor" ? cursor : key === "limit" ? limit : params.get(key);

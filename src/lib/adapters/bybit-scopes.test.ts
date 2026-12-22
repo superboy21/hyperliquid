@@ -31,6 +31,36 @@ describe("Bybit extended perpetuals", () => {
     bybitInstrumentCache.clear();
   });
 
+  test("walks Trading and PreLaunch instrument statuses", async () => {
+    const cache = createBybitInstrumentCache();
+    const statuses: string[] = [];
+    const rows = await cache.getInstruments(async (action, params) => {
+      if (action !== "instruments") return { list: [] };
+      statuses.push(params.status);
+      return {
+        list: params.status === "PreLaunch"
+          ? [{ ...usdt, symbol: "DEEPSEEKUSDT", baseCoin: "DEEPSEEK", status: "PreLaunch" }]
+          : [usdt],
+      };
+    }, undefined, "linear");
+    expect(statuses).toEqual(["Trading", "PreLaunch"]);
+    expect([...rows.keys()]).toEqual(["BTCUSDT", "DEEPSEEKUSDT"]);
+  });
+
+  test("retains PreLaunch perpetuals in linear and inverse scopes", () => {
+    const preLinear = { ...usdt, symbol: "DEEPSEEKUSDT", status: "PreLaunch" };
+    const preInverse = { ...inverse, symbol: "DEEPUSD", status: "PreLaunch" };
+    const linearRows = normalizeBybitFundingRows([preLinear], {
+      list: [{ symbol: "DEEPSEEKUSDT", fundingRate: "0", markPrice: "316", openInterest: "1" }],
+    }, "linear");
+    expect(linearRows.map((row) => row.rawSymbol)).toEqual(["DEEPSEEKUSDT"]);
+    expect(linearRows[0]).toMatchObject({ fundingRate: 0, fundingIntervalSeconds: 28800 });
+    const inverseRows = normalizeBybitFundingRows([preInverse], {
+      list: [{ symbol: "DEEPUSD", fundingRate: "0", markPrice: "100", openInterest: "1" }],
+    }, "inverse");
+    expect(inverseRows.map((row) => row.rawSymbol)).toEqual(["DEEPUSD"]);
+  });
+
   test("uses face/mark when inverse OI value is unavailable", () => {
     const rows = normalizeBybitFundingRows([inverse], { list: [{ symbol: "BTCUSD", fundingRate: "0", markPrice: "100", openInterest: "1000" }] }, "inverse");
     expect(rows[0]).toMatchObject({ openInterest: 10, notionalValue: 1000 });

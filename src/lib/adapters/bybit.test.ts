@@ -41,16 +41,17 @@ describe("Bybit successful-payload parsing and list normalization", () => {
     expect(() => parseBybitList({ nope: [] })).toThrow();
   });
 
-  test("keeps exactly Trading LinearPerpetual USDT contracts", () => {
+  test("keeps exactly Trading or PreLaunch LinearPerpetual USDT contracts", () => {
     const rows = filterBybitInstruments([
       { symbol: "BTCUSDT", baseCoin: "BTC", contractType: "LinearPerpetual", status: "Trading", settleCoin: "USDT" },
+      { symbol: "DEEPSEEKUSDT", baseCoin: "DEEPSEEK", contractType: "LinearPerpetual", status: "PreLaunch", settleCoin: "USDT" },
       { symbol: "OFFUSDT", baseCoin: "OFF", contractType: "LinearPerpetual", status: "Closed", settleCoin: "USDT" },
       { symbol: "DELUSDT", baseCoin: "DEL", contractType: "Delivery", status: "Trading", settleCoin: "USDT" },
       { symbol: "OPUSDT", baseCoin: "OP", contractType: "Option", status: "Trading", settleCoin: "USDT" },
       { symbol: "BUSDUSDT", baseCoin: "BUSD", contractType: "LinearPerpetual", status: "Trading", settleCoin: "USDC" },
       { symbol: "NOCONTRACT", baseCoin: "NO", status: "Trading", settleCoin: "USDT" },
     ]);
-    expect(rows.map((row) => row.symbol)).toEqual(["BTCUSDT"]);
+    expect(rows.map((row) => row.symbol)).toEqual(["BTCUSDT", "DEEPSEEKUSDT"]);
   });
 
   test("maps ticker fields to canonical rows with the exact raw symbol and BBO", () => {
@@ -200,24 +201,26 @@ describe("Bybit instrument metadata cache", () => {
 
     const first = await cache.getInstruments(request);
     expect(first.size).toBe(1001);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toMatchObject({ limit: "1000" });
+    expect(calls).toHaveLength(4);
+    expect(calls[0]).toMatchObject({ status: "Trading", limit: "1000" });
     expect(calls[0].cursor).toBeUndefined();
-    expect(calls[1]).toMatchObject({ limit: "1000", cursor: "page-2" });
+    expect(calls[1]).toMatchObject({ status: "Trading", limit: "1000", cursor: "page-2" });
+    expect(calls[2]).toMatchObject({ status: "PreLaunch", limit: "1000" });
+    expect(calls[3]).toMatchObject({ status: "PreLaunch", limit: "1000", cursor: "page-2" });
 
     const second = await cache.getInstruments(request);
     expect(second).toBe(first);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(4);
 
     clock += 3_600_000;
     const third = await cache.getInstruments(request);
     expect(third).not.toBe(first);
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(8);
 
     cache.clear();
     clock += 1;
     await cache.getInstruments(request);
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(12);
   });
 
   test("follows cursor even when a page is not full", async () => {
@@ -228,16 +231,17 @@ describe("Bybit instrument metadata cache", () => {
       return { list: [{ symbol: "BTCUSDT", contractType: "LinearPerpetual", status: "Trading", settleCoin: "USDT" }], nextPageCursor: params.cursor ? "" : "page-2" };
     };
     await cache.getInstruments(request);
-    expect(calls).toBe(2);
+    expect(calls).toBe(4);
   });
 
   test("reuses an in-flight load for concurrent callers", async () => {
     let calls = 0;
     let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
     const cache = createBybitInstrumentCache();
     const request: BybitRequest = async () => {
       calls += 1;
-      await new Promise<void>((resolve) => { release = resolve; });
+      await gate;
       return { list: [], nextPageCursor: "" };
     };
     const first = cache.getInstruments(request);
@@ -245,7 +249,7 @@ describe("Bybit instrument metadata cache", () => {
     await Promise.resolve();
     release();
     await Promise.all([first, second]);
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
   });
 });
 
@@ -1495,7 +1499,8 @@ describe("Bybit direct API URLs", () => {
 
   test("applies proxy defaults and lets caller params override them", () => {
     const instruments = new URL(buildBybitUrl("instruments"));
-    expect(Object.fromEntries(instruments.searchParams)).toMatchObject({ category: "linear", status: "Trading", limit: "1000" });
+    expect(Object.fromEntries(instruments.searchParams)).toMatchObject({ category: "linear", limit: "1000" });
+    expect(instruments.searchParams.get("status")).toBeNull();
 
     const history = new URL(buildBybitUrl("funding-history"));
     expect(Object.fromEntries(history.searchParams)).toMatchObject({ category: "linear", limit: "200" });
@@ -1504,6 +1509,9 @@ describe("Bybit direct API URLs", () => {
     expect(Object.fromEntries(kline.searchParams)).toMatchObject({ category: "linear", interval: "60", limit: "25" });
 
     expect(new URL(buildBybitUrl("orderbook")).searchParams.get("limit")).toBe("100");
+
+    const proxyInstruments = new URL(buildBybitProxyUrl("instruments", { status: "PreLaunch" }), "http://localhost");
+    expect(proxyInstruments.searchParams.get("status")).toBe("PreLaunch");
   });
 
   test("encodes caller parameters and always fixes the linear category", () => {

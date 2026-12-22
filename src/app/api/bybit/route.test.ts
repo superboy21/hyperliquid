@@ -32,9 +32,12 @@ describe("Bybit proxy contract", () => {
     expect((await GET(request("action=instruments&category=inverse"))).status).toBe(200);
     expect((await GET(request("action=instruments&category=inverse"))).status).toBe(200);
     expect(proxyCalls.map((call) => call.url.searchParams.get("category"))).toEqual(["linear", "inverse"]);
+    expect(proxyCalls[0].url.searchParams.get("status")).toBeNull();
     const cursor = "first%3DAAVEUSD%26last%3DAVAXUSD";
     expect((await GET(request(`action=instruments&category=inverse&cursor=${encodeURIComponent(cursor)}`))).status).toBe(200);
     expect(proxyCalls[2].url.searchParams.get("cursor")).toBe(cursor);
+    expect((await GET(request("action=instruments&status=PreLaunch"))).status).toBe(200);
+    expect(proxyCalls[3].url.searchParams.get("status")).toBe("PreLaunch");
     expect((await GET(request("action=tickers&category=inverse&category=linear"))).status).toBe(400);
   });
 
@@ -88,6 +91,7 @@ describe("Bybit proxy contract", () => {
       "action=orderbook&symbol=BTCUSDT&limit=1001",
       "action=instruments&cursor=bad cursor!",
       "action=instruments&limit=1001",
+      "action=instruments&status=Closed",
     ];
     for (const query of queries) expect((await GET(request(query))).status).toBe(400);
   });

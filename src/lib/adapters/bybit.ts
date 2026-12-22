@@ -295,10 +295,18 @@ export function parseBybitFundingIntervalHours(value: unknown): number | null {
   return hours !== null && [1, 4, 8].includes(hours) ? hours * 3600 : null;
 }
 
-/** Retains exactly Trading LinearPerpetual contracts settled in USDT. */
+/**
+ * V5 reports Trading for live contracts and PreLaunch while a new listing's
+ * pre-listing window (including its continuous-trading phase) is active.
+ */
+export function isBybitActiveInstrumentStatus(status: unknown): boolean {
+  return status === "Trading" || status === "PreLaunch";
+}
+
+/** Retains exactly active (Trading/PreLaunch) LinearPerpetual contracts settled in USDT. */
 export function isBybitLinearPerp(row: BybitInstrument): row is BybitInstrument & { symbol: string } {
   return row.contractType === "LinearPerpetual"
-    && row.status === "Trading"
+    && isBybitActiveInstrumentStatus(row.status)
     && row.settleCoin === "USDT"
     && typeof row.symbol === "string"
     && row.symbol.length > 0;
@@ -311,7 +319,7 @@ export function filterBybitInstruments(rows: BybitInstrument[]): Array<BybitInst
 export type BybitScope = "usdt" | "linear" | "inverse";
 function inBybitScope(row: BybitInstrument, scope: BybitScope): row is BybitInstrument & { symbol: string } {
   if (scope === "usdt") return isBybitLinearPerp(row);
-  if (typeof row.symbol !== "string" || !row.symbol || row.status !== "Trading") return false;
+  if (typeof row.symbol !== "string" || !row.symbol || !isBybitActiveInstrumentStatus(row.status)) return false;
   if (scope === "linear") return row.contractType === "LinearPerpetual" && (row.settleCoin === "USDT" || row.settleCoin === "USDC");
   return row.contractType === "InversePerpetual" && !!row.baseCoin && row.settleCoin === row.baseCoin;
 }
@@ -332,23 +340,27 @@ export function createBybitInstrumentCache(options: BybitInstrumentCacheOptions 
 
   async function loadInstruments(request: BybitRequest, signal: AbortSignal | undefined, scope: BybitScope): Promise<Map<string, BybitInstrument>> {
     const collected = new Map<string, BybitInstrument>();
-    let cursor = "";
-    const seen = new Set<string>();
-    for (let page = 0; page < maxPages; page += 1) {
-      throwIfAborted(signal);
-      const params: Record<string, string> = { limit: "1000" };
-      if (scope === "inverse") params.category = "inverse";
-      if (cursor) params.cursor = cursor;
-      const payload = await request("instruments", params, signal);
-      const rawList = parseBybitList<BybitInstrument>(payload);
-      for (const row of rawList.filter((item) => inBybitScope(item, scope))) collected.set(row.symbol, row);
-      const rawCursor = (payload as { nextPageCursor?: unknown } | null)?.nextPageCursor;
-      const nextCursor = typeof rawCursor === "string" && rawCursor.length > 0 ? rawCursor : null;
-      if (!nextCursor) break;
-      if (seen.has(nextCursor)) throw new Error("Repeated Bybit instrument cursor");
-      if (page === maxPages - 1) throw new Error("Bybit instrument page limit exceeded");
-      seen.add(nextCursor);
-      cursor = nextCursor;
+    // V5 omits PreLaunch instruments when status is absent or Trading-only,
+    // so newly listed pre-listing contracts need their own explicit walk.
+    for (const status of ["Trading", "PreLaunch"] as const) {
+      let cursor = "";
+      const seen = new Set<string>();
+      for (let page = 0; page < maxPages; page += 1) {
+        throwIfAborted(signal);
+        const params: Record<string, string> = { status, limit: "1000" };
+        if (scope === "inverse") params.category = "inverse";
+        if (cursor) params.cursor = cursor;
+        const payload = await request("instruments", params, signal);
+        const rawList = parseBybitList<BybitInstrument>(payload);
+        for (const row of rawList.filter((item) => inBybitScope(item, scope))) collected.set(row.symbol, row);
+        const rawCursor = (payload as { nextPageCursor?: unknown } | null)?.nextPageCursor;
+        const nextCursor = typeof rawCursor === "string" && rawCursor.length > 0 ? rawCursor : null;
+        if (!nextCursor) break;
+        if (seen.has(nextCursor)) throw new Error("Repeated Bybit instrument cursor");
+        if (page === maxPages - 1) throw new Error("Bybit instrument page limit exceeded");
+        seen.add(nextCursor);
+        cursor = nextCursor;
+      }
     }
     return collected;
   }
@@ -441,7 +453,7 @@ const BYBIT_ACTION_PATHS: Record<BybitAction, string> = {
   "rpi-orderbook": "/v5/market/rpi_orderbook",
 };
 const BYBIT_ACTION_DEFAULTS: Partial<Record<BybitAction, Record<string, string>>> = {
-  instruments: { status: "Trading", limit: "1000" },
+  instruments: { limit: "1000" },
   "funding-history": { limit: "200" },
   kline: { limit: "1000" },
   "premium-index-price-kline": { limit: "200" },
@@ -466,7 +478,7 @@ export function buildBybitUrl(action: BybitAction, params: Record<string, string
 const BYBIT_PROXY_PATH = "/api/bybit";
 /** Params the proxy route accepts per action; anything else would be rejected as unknown. */
 const BYBIT_PROXY_ALLOWED_PARAMS: Record<BybitAction, readonly string[]> = {
-  instruments: ["cursor", "limit"],
+  instruments: ["status", "cursor", "limit"],
   tickers: [],
   "funding-history": ["symbol", "startTime", "endTime", "limit"],
   kline: ["symbol", "interval", "start", "end", "limit"],
