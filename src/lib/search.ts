@@ -62,11 +62,14 @@ import { calculateHistoricalFundingStatistics } from "./funding-statistics";
 import { fetchKrakenRates, fetchKrakenFunding, fetchKrakenCandles } from "./adapters/kraken";
 import { fetchAsterRates, fetchAsterFunding, fetchAsterCandles, fetchAsterOpenInterest } from "./adapters/aster";
 import type { SpotExchangeName } from "./spot-search";
+import { fetchVariationalRates } from "./adapters/variational";
+import type { VariationalMarketData } from "./adapters/variational-types";
 
 // ==================== Interfaces ====================
 
 export interface SearchExchangeRate {
-  exchange: "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit" | "Kraken" | "Aster";
+  exchange: SpotExchangeName;
+  variational?: VariationalMarketData;
   exchangeColor: string;
   symbol: string;
   /** Contract label for display/search; `symbol` remains the underlying. */
@@ -356,6 +359,7 @@ export interface SearchRateDependencies {
   fetchBybitRates?: (signal?: AbortSignal, onPartial?: () => void) => Promise<SearchExchangeRate[]>;
   fetchKrakenRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   fetchAsterRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
+  fetchVariationalRates?: (signal?: AbortSignal) => Promise<SearchExchangeRate[]>;
   lighterFetch?: typeof lighterFetch;
 }
 
@@ -384,6 +388,7 @@ export async function fetchPerpExchangeRates(
       : await fetchBybitRates(signal, undefined, onPartial); break;
     case "Kraken": rows = await (dependencies.fetchKrakenRates ?? fetchKrakenRates)(signal); break;
     case "Aster": rows = await (dependencies.fetchAsterRates ?? fetchAsterRates)(signal); break;
+    case "Variational Omni": rows = await (dependencies.fetchVariationalRates ?? fetchVariationalRates)(signal); break;
   }
   throwIfAborted(signal);
   return { rows, partial };
@@ -393,11 +398,12 @@ export async function fetchAllRates(
   dependencies: SearchRateDependencies = {},
   signal?: AbortSignal,
 ): Promise<SearchExchangeRate[]> {
-  const exchanges: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
+  const exchanges: SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster", "Variational Omni"];
   const aggregateDependencies = Object.keys(dependencies).length ? {
     ...dependencies,
     fetchKrakenRates: dependencies.fetchKrakenRates ?? (async () => []),
     fetchAsterRates: dependencies.fetchAsterRates ?? (async () => []),
+    fetchVariationalRates: dependencies.fetchVariationalRates ?? (async () => []),
   } : dependencies;
   const settled = await Promise.allSettled(exchanges.map((exchange) => fetchPerpExchangeRates(exchange, signal, aggregateDependencies)));
 
@@ -799,6 +805,8 @@ export async function fetchDetailForSymbol(
   options: SearchDetailOptions = {},
 ): Promise<DetailResult> {
   switch (rate.exchange) {
+    case "Variational Omni":
+      return { lastSettlementRate: null, avgFundingRate2d: null, avgFundingRate7d: null, avgFundingRate30d: null, historicalVolatility: null, bidAskSpread: null };
     case "Hyperliquid":
       return fetchHyperliquidDetail(rate.rawSymbol ?? rate.symbol, rate.bestBid, rate.bestAsk, signal);
     case "Gate.io":

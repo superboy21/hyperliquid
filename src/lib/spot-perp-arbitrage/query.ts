@@ -12,13 +12,14 @@ export type ParsedArbitrageQuery =
   | { kind: "combo"; mode: "spread" | "ratio"; firstTerm: string; secondTerm: string };
 
 const OKX_CONTRACT_ID = /^[a-z0-9]+-(?:usdt?-swap|usd_um_xperp-\d{6})$/i;
+const OMNI_CONTRACT_ID = /^[a-z0-9._-]+-(?:perp|swap)$/i;
 
 export function parseArbitrageQuery(input: string): ParsedArbitrageQuery {
   const value = input.trim();
   if (!value) return { kind: "empty" };
 
   // A full OKX contract ID is a single search term, not a spread expression.
-  if (OKX_CONTRACT_ID.test(value.replace(/^=\s*/, ""))) {
+  if (OKX_CONTRACT_ID.test(value.replace(/^=\s*/, "")) || OMNI_CONTRACT_ID.test(value.replace(/^=\s*/, ""))) {
     return { kind: "normal", term: value.toLowerCase() };
   }
 
@@ -89,7 +90,7 @@ export function marketMatches(market: ArbitrageMarket, term: string): boolean {
 export type MarketKindFilter = "all" | "spot" | "perp";
 
 /** The exchanges shared by spot and perp universes. */
-export type ArbitrageExchange = "Hyperliquid" | "Gate.io" | "Binance" | "Lighter" | "OKX" | "Bitget" | "Bybit" | "Kraken" | "Aster";
+export type ArbitrageExchange = import("../spot-search").SpotExchangeName;
 
 const EMPTY_SELECTED_EXCHANGES: ReadonlySet<ArbitrageExchange> = new Set();
 
@@ -105,6 +106,7 @@ export type PerpSettlementFilter = (typeof PERP_SETTLEMENT_FILTERS)[number];
 function perpSettlement(market: Extract<ArbitrageMarket, { kind: "perp" }>): PerpSettlementFilter | null {
   const { exchange, rawSymbol } = market.source;
   const id = rawSymbol?.toUpperCase() ?? "";
+  if (exchange === "Variational Omni") return "USD";
   if (exchange === "OKX") {
     if (/^[A-Z0-9]+-USD-SWAP$/.test(id)) return "coin-m";
     if (/^[A-Z0-9]+-USD_UM_XPERP-\d{6}$/.test(id)) return "USD";
@@ -148,7 +150,8 @@ export function searchArbitrageMarkets(
   // Full selection preserves the unfiltered universe, including uncategorized perps.
   const allPerpSettlements = PERP_SETTLEMENT_FILTERS.every((value) => perpSettlements.includes(value));
   const eligible = applySpotQuoteFilter(markets, quote).filter((market) => {
-    if (kind !== "all" && market.kind !== kind) return false;
+    if (kind === "spot" && market.kind !== "spot") return false;
+    if (kind === "perp" && market.kind !== "perp") return false;
     if (selectedExchanges.size > 0 && !selectedExchanges.has(market.source.exchange)) return false;
     if (market.kind === "spot" || allPerpSettlements) return true;
     const settlement = perpSettlement(market);

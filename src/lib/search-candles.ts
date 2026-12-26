@@ -1141,6 +1141,7 @@ export async function fetchSearchCandles(
   };
 
   switch (rate.exchange) {
+    case "Variational Omni": return empty;
     case "Kraken": {
       if (!rate.rawSymbol) throw new TypeError("Kraken rawSymbol is required");
       const dailyOrInterval = interval === "1w" ? "1d" : interval;

@@ -8,6 +8,11 @@ const render = (sources: readonly MarketSourceState[]) =>
   renderToStaticMarkup(createElement(MarketSourceStatus, { sources, onRetry: () => {} }));
 
 describe("MarketSourceStatus", () => {
+  test("labels Omni as a shared derivatives source", () => {
+    const html = render([{ exchange: "Variational Omni", kind: "perp", status: "error" }]);
+    expect(html).toContain("Variational Omni Perp / Swap · 失败");
+    expect(html).toContain('aria-label="重试 Variational Omni Perp / Swap"');
+  });
   test("shows ready totals and only declares full success when every source is ready", () => {
     const html = render([
       { exchange: "Binance", kind: "perp", status: "ready" },

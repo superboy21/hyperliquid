@@ -15,6 +15,7 @@ const statusLabels: Record<MarketSourceState["status"], string> = {
 };
 
 const kindLabel = (kind: MarketSourceState["kind"]) => kind === "perp" ? "永续" : "现货";
+const sourceKindLabel = (source: MarketSourceState) => source.exchange === "Variational Omni" ? "Perp / Swap" : kindLabel(source.kind);
 
 export default function MarketSourceStatus({ sources, onRetry }: Props) {
   const issues = sources.filter((source) => source.status === "error" || source.status === "partial");
@@ -31,7 +32,7 @@ export default function MarketSourceStatus({ sources, onRetry }: Props) {
           .filter(({ count }) => count > 0);
         return (
           <span key={kind} className="text-gray-400">
-            {kindLabel(kind)} {ready}/{group.length} 就绪
+            {kind === "perp" && group.some((source) => source.exchange === "Variational Omni") ? "衍生品（含 Perp / Swap）" : kindLabel(kind)} {ready}/{group.length} 就绪
             {counts.map(({ status, count }) => (
               <span key={status} className={status === "loading" ? "text-gray-400" : "text-amber-300"}>
                 {" · "}{statusLabels[status]} {count}
@@ -44,11 +45,11 @@ export default function MarketSourceStatus({ sources, onRetry }: Props) {
       {sources.length === 0 && <span className="text-gray-400">暂无数据源</span>}
       {issues.map((source) => (
         <span key={`${source.exchange}-${source.kind}`} className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 rounded-md border border-amber-800/60 bg-amber-950/30 px-2 text-amber-200">
-          <span>{source.exchange} {kindLabel(source.kind)} · {statusLabels[source.status]}</span>
+          <span>{source.exchange} {sourceKindLabel(source)} · {statusLabels[source.status]}</span>
           <button
             type="button"
             onClick={() => onRetry(source)}
-            aria-label={`重试 ${source.exchange} ${kindLabel(source.kind)}`}
+            aria-label={`重试 ${source.exchange} ${sourceKindLabel(source)}`}
             className="min-h-8 rounded px-1 font-medium text-amber-200 underline decoration-amber-500/60 underline-offset-2 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             重试
@@ -63,7 +64,7 @@ export default function MarketSourceStatus({ sources, onRetry }: Props) {
           <ul className="mt-1 flex max-w-full flex-wrap gap-1.5 rounded-lg border border-gray-700 bg-gray-900 p-2">
             {otherSources.map((source) => (
               <li key={`${source.exchange}-${source.kind}`} className="rounded bg-gray-800 px-2 py-1 text-gray-300">
-                {source.exchange} {kindLabel(source.kind)} · {statusLabels[source.status]}
+                {source.exchange} {sourceKindLabel(source)} · {statusLabels[source.status]}
               </li>
             ))}
           </ul>

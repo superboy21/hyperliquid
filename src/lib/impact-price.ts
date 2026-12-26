@@ -29,7 +29,7 @@ import {
 } from "./order-book-impact";
 
 export const DEFAULT_IMPACT_NOTIONAL = 3000;
-export const IMPACT_NOTIONAL_PRESETS = [200, 1000, 3000, 5000, 10000] as const;
+export const IMPACT_NOTIONAL_PRESETS = [200, 1000, 3000, 5000, 10000, 100000] as const;
 
 export const DEFAULT_PREMIUM_INDEX_NOTIONAL = 5000;
 export const PREMIUM_INDEX_NOTIONAL_PRESETS = [2000, 4000, 5000, 10000, 25000] as const;
@@ -474,6 +474,7 @@ export async function fetchSearchImpactSpreadDetail(
   depthModeOrBookMode: ImpactDepthMode | BookMode = "standard",
   bookMode: BookMode = "normal",
 ): Promise<ImpactSpreadDetailResult> {
+  if (rate.exchange === "Variational Omni") return null;
   const rawSymbol = requireBitgetRawSymbol(rate);
   const isMode = (value: unknown): value is ImpactDepthMode => value === "standard" || value === "max";
   const isBookMode = (value: unknown): value is BookMode => value === "normal" || value === "rpi";

@@ -22,6 +22,12 @@ function start(load: Parameters<typeof startMarketSources>[3]) {
 }
 
 describe("market list availability", () => {
+  test("includes Omni derivatives but not a nonexistent spot source", () => {
+    expect(INITIAL_MARKET_SOURCES).toHaveLength(19);
+    expect(INITIAL_MARKET_SOURCES.filter((source) => source.exchange === "Variational Omni"))
+      .toEqual([{ exchange: "Variational Omni", kind: "perp", status: "loading" }]);
+  });
+
   test("keeps healthy markets and retries only the failed side of one exchange", async () => {
     const calls: string[] = [];
     const { state, settled, retry } = start(async (source) => {
@@ -34,8 +40,9 @@ describe("market list availability", () => {
       return sample(source);
     });
     await settled;
-    expect(state.commits).toBe(18);
-    expect(state.markets).toHaveLength(17);
+    // One initial reset plus one commit per successful source.
+    expect(state.commits).toBe(INITIAL_MARKET_SOURCES.length);
+    expect(state.markets).toHaveLength(INITIAL_MARKET_SOURCES.length - 1);
     const healthy = state.markets.find((m) => m.source.exchange === "Bybit" && m.kind === "perp")!;
     expect(healthy).toBeDefined();
     const failed = state.sources.find((s) => s.status === "error")!;
@@ -49,9 +56,9 @@ describe("market list availability", () => {
     expect(state.sources.some((s) => s.status === "loading")).toBe(true);
     expect(retry(failed)).toBeUndefined();
     await retrying;
-    expect(calls.slice(18)).toEqual(["Bybit:spot"]);
+    expect(calls.slice(INITIAL_MARKET_SOURCES.length)).toEqual(["Bybit:spot"]);
     expect(state.sources.every((s) => s.status === "ready")).toBe(true);
-    expect(state.markets).toHaveLength(18);
+    expect(state.markets).toHaveLength(INITIAL_MARKET_SOURCES.length);
     expect(state.markets.find((m) => m.source.exchange === "Bybit" && m.kind === "perp")).toBe(healthy);
   });
 
@@ -78,10 +85,10 @@ describe("market list availability", () => {
     await settled;
     const partial = () => state.sources.find((s) => s.status === "partial")!;
     await retry(partial());
-    expect(state.markets).toHaveLength(18);
+    expect(state.markets).toHaveLength(INITIAL_MARKET_SOURCES.length);
     expect(partial()).toBeDefined();
     await retry(partial());
-    expect(state.markets).toHaveLength(18);
+    expect(state.markets).toHaveLength(INITIAL_MARKET_SOURCES.length);
     expect(state.sources.every((s) => s.status === "ready")).toBe(true);
   });
 
@@ -105,7 +112,7 @@ describe("market list availability", () => {
     expect(state.markets).toContain(healthy);
     release();
     await settled;
-    expect(state.markets).toHaveLength(18);
+    expect(state.markets).toHaveLength(INITIAL_MARKET_SOURCES.length);
     expect(state.markets.map((m) => `${m.kind}:${m.source.exchange}`))
       .toEqual(INITIAL_MARKET_SOURCES.map((s) => `${s.kind}:${s.exchange}`));
   });

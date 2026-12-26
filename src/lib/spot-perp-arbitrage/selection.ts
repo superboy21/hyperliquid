@@ -1,4 +1,4 @@
-import { marketId, type ArbitrageMarket } from "./model";
+import { marketId, supportsMarketCharts, type ArbitrageMarket } from "./model";
 
 export interface OrderedSelection {
   leg1: ArbitrageMarket | null;
@@ -16,6 +16,7 @@ export function transitionSelection(
   action: SelectionAction,
 ): OrderedSelection {
   if (action.type === "reset") return EMPTY_SELECTION;
+  if (!supportsMarketCharts(action.market)) return state;
   const clickedId = marketId(action.market);
 
   if (!action.combo) {

@@ -9,7 +9,7 @@ import type { SpotExchangeName } from "./spot-search";
 import { runDirectFirst } from "./utils/direct-first";
 import { sleep, throwIfAborted } from "./utils/abort";
 
-const SLUGS: Record<SpotExchangeName, string> = {
+const SLUGS: Record<Exclude<SpotExchangeName, "Variational Omni">, string> = {
   Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance",
   Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster",
 };
@@ -40,6 +40,7 @@ export async function spotFetch(
   init?: RequestInit,
   directTimeoutMs = SPOT_DIRECT_TIMEOUT_MS,
 ): Promise<Response> {
+  if (exchange === "Variational Omni") throw new Error("Variational Omni spot is unsupported");
   const signal = init?.signal ?? undefined;
   const proxyUrl = `/api/spot/${SLUGS[exchange]}?${params.toString()}`;
   const built = buildSpotUpstreamRequest(SLUGS[exchange], params);

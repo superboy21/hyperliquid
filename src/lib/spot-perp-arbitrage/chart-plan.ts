@@ -1,4 +1,4 @@
-import { marketId, type ArbitrageMarket } from "./model";
+import { marketId, supportsMarketCharts, type ArbitrageMarket } from "./model";
 import type { ParsedArbitrageQuery } from "./query";
 import type { OrderedSelection } from "./selection";
 
@@ -26,14 +26,15 @@ export function createChartPlan(
     const marketsById = new Map(markets.map((market) => [String(marketId(market)), market]));
     const buy = marketsById.get(strategyOverride.buyId);
     const sell = marketsById.get(strategyOverride.sellId);
-    if (!buy || !sell) return null;
+    if (!buy || !sell || !supportsMarketCharts(buy) || !supportsMarketCharts(sell)) return null;
     return { kind: "combo", mode: strategyOverride.mode === "spread" ? "spread" : "ratio", leg1: buy, leg2: sell, source: "strategy" };
   }
 
   if (query.kind === "normal") {
-    return selection.leg1 ? { kind: "single", leg1: selection.leg1 } : null;
+    return selection.leg1 && supportsMarketCharts(selection.leg1) ? { kind: "single", leg1: selection.leg1 } : null;
   }
   if (query.kind !== "combo" || !selection.leg1 || !selection.leg2) return null;
+  if (!supportsMarketCharts(selection.leg1) || !supportsMarketCharts(selection.leg2)) return null;
   return {
     kind: "combo",
     mode: query.mode,

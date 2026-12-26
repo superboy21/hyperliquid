@@ -5,6 +5,7 @@ import {
   fetchAllSpotMarkets,
   fetchSpotExchangeMarkets,
   SEARCH_EXCHANGES,
+  SPOT_SEARCH_EXCHANGES,
   fetchSpotDetail,
   filterSpotMarkets,
   getBitgetRealitySymbols,
@@ -41,7 +42,8 @@ describe("spot search contracts", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].exchange).toBe("Binance");
     expect(urls.every((url) => url.includes("binance"))).toBe(true);
-    expect(SEARCH_EXCHANGES).toEqual(["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"]);
+    expect(SPOT_SEARCH_EXCHANGES).toEqual(["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"]);
+    expect(SEARCH_EXCHANGES).toEqual([...SPOT_SEARCH_EXCHANGES, "Variational Omni"]);
     (globalThis.fetch as { mockRestore?: () => void }).mockRestore?.();
     spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 503 }));
     await expect(fetchSpotExchangeMarkets("Binance")).rejects.toThrow();

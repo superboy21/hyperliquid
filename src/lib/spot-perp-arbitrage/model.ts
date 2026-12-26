@@ -1,4 +1,5 @@
 import type { SearchExchangeRate } from "../search";
+import { getVariationalReferenceQuote } from "../adapters/variational-quotes";
 import type { SpotMarketRow, SpotTopSpreadSource } from "../spot-search";
 
 declare const marketIdBrand: unique symbol;
@@ -17,6 +18,18 @@ export interface SpotMarket {
 }
 
 export type ArbitrageMarket = PerpMarket | SpotMarket;
+
+export function isSwapMarket(market: ArbitrageMarket): boolean {
+  return market.kind === "perp" && market.source.variational?.contractType === "swap";
+}
+
+export function supportsMarketCharts(market: ArbitrageMarket): boolean {
+  return market.source.exchange !== "Variational Omni";
+}
+
+export function supportsMarketDepth(market: ArbitrageMarket): boolean {
+  return market.source.exchange !== "Variational Omni";
+}
 
 export interface MarketTableDetail {
   historicalVolatility?: number | null;
@@ -80,6 +93,7 @@ function encode(value: string | number): string {
   return encodeURIComponent(String(value));
 }
 
+/** Internal derivatives container: includes Omni perpetuals and swaps. */
 export function asPerpMarket(source: SearchExchangeRate): PerpMarket {
   return { kind: "perp", source };
 }
@@ -104,6 +118,7 @@ export function marketDisplaySymbol(market: ArbitrageMarket): string {
 export function toTableRow(
   market: ArbitrageMarket,
   detail: MarketTableDetail = {},
+  now = Date.now(),
 ): ArbitrageTableRow {
   if (market.kind === "spot") {
     const source = market.source;
@@ -133,8 +148,10 @@ export function toTableRow(
   }
 
   const source = market.source;
-  const midpoint = bboMidpoint(detail, source);
-  const indexPrice = positive(source.indexPrice);
+  const omni = source.exchange === "Variational Omni";
+  const reference = omni ? getVariationalReferenceQuote(source.variational, "base", now) : null;
+  const midpoint = omni ? reference?.mid ?? null : bboMidpoint(detail, source);
+  const indexPrice = omni ? null : positive(source.indexPrice);
   const premium = indexPrice !== null && midpoint !== null
     ? midpoint / indexPrice - 1
     : null;
@@ -149,16 +166,16 @@ export function toTableRow(
     change24h: finite(source.change24h),
     premium,
     premiumIndex: null,
-    predictedFundingRate: finite(source.predictedFundingRate),
+    predictedFundingRate: isSwapMarket(market) ? null : finite(source.predictedFundingRate),
     quoteTurnover24h: finite(source.quoteVolume),
     openInterestNotional: finite(source.notionalValue),
-    historicalVolatility: finite(detail.historicalVolatility) ?? finite(source.historicalVolatility),
-    topSpread: finite(detail.topSpread) ?? finite(source.bidAskSpread),
+    historicalVolatility: omni ? null : finite(detail.historicalVolatility) ?? finite(source.historicalVolatility),
+    topSpread: omni ? reference?.spread ?? null : finite(detail.topSpread) ?? finite(source.bidAskSpread),
     topSpreadSource: null,
-    impactSpread: finite(detail.impactSpread),
-    latestSettlementRate: finite(detail.lastSettlementRate) ?? finite(source.lastSettlementRate),
-    averageFundingRate2d: finite(detail.avgFundingRate2d) ?? finite(source.avgFundingRate2d),
-    averageFundingRate7d: finite(detail.avgFundingRate7d) ?? finite(source.avgFundingRate7d),
-    averageFundingRate30d: finite(detail.avgFundingRate30d) ?? finite(source.avgFundingRate30d),
+    impactSpread: omni ? null : finite(detail.impactSpread),
+    latestSettlementRate: omni ? null : finite(detail.lastSettlementRate) ?? finite(source.lastSettlementRate),
+    averageFundingRate2d: omni ? null : finite(detail.avgFundingRate2d) ?? finite(source.avgFundingRate2d),
+    averageFundingRate7d: omni ? null : finite(detail.avgFundingRate7d) ?? finite(source.avgFundingRate7d),
+    averageFundingRate30d: omni ? null : finite(detail.avgFundingRate30d) ?? finite(source.avgFundingRate30d),
   };
 }

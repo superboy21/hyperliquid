@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { annualizedFundingValue, sortRowsByImpactPrice } from "./ArbitrageMarketTable";
+import { annualizedFundingValue, predictedAnnualizedValue, projectVariationalReferences, sortRows, sortRowsByImpactPrice } from "./ArbitrageMarketTable";
 import ArbitrageMarketTable from "./ArbitrageMarketTable";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import { asPerpMarket, asSpotMarket, toTableRow, type ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
@@ -20,13 +20,15 @@ describe("Kraken premium index provenance", () => {
     mode: "adaptive" | "manual" = "adaptive",
     errors = new Set<string>(),
     loading = new Set<string>(),
+    spreadMode: "top" | "impact" = "top",
+    impactNotional = 1000,
   ) {
     return renderToStaticMarkup(createElement(ArbitrageMarketTable, {
       rows: [row], selectedLeg1Id: null, selectedLeg2Id: null, comboMode: false,
       detailLoading: new Set<string>(), detailErrors: new Set<string>(),
       impactLoading: new Set<string>(), impactErrors: new Set<string>(), impactResults: new Map(),
-      spreadMode: "top", onSpreadModeChange: () => {},
-      impactNotional: 1000, impactNotionalPresets: [1000], customNotional: "",
+      spreadMode, onSpreadModeChange: () => {},
+      impactNotional, impactNotionalPresets: [1000, 100000], customNotional: "",
       editingCustomNotional: false, onPresetChange: () => {}, onCustomNotionalChange: () => {},
       onApplyCustomNotional: () => {}, premiumIndexNotional: 5000,
       premiumIndexNotionalPresets: [5000], premiumIndexCustomNotional: "",
@@ -39,6 +41,109 @@ describe("Kraken premium index provenance", () => {
       onSelect: () => {},
     }));
   }
+
+  test("projects fresh RFQ references and expires both display and impact sorting", () => {
+    const now = Date.now();
+    const base = perp("Binance", 3600, 0);
+    const market = asPerpMarket({ ...base.source, exchange: "Variational Omni", rawSymbol: "BTC-PERP",
+      variational: { contractType: "perpetual", nextFundingTime: null, quotesUpdatedAt: now,
+        longOpenInterest: null, shortOpenInterest: null, currentFunding: null, nextFunding: null,
+        quotes: [{ size: "base", bid: 99, ask: 101 }, { size: "size_1k", bid: 98, ask: 102 }, { size: "size_100k", bid: 95, ask: 105 }] } });
+    const row = toTableRow(market);
+    const top = renderPremium(row);
+    expect(top).toContain("RFQ 参考中间价");
+    expect(top).toContain("RFQ参考·最小规模");
+    expect(top).toContain("100.0000");
+    const impactHtml = renderPremium(row, "adaptive", new Set(), new Set(), "impact", 1000);
+    expect(impactHtml).toContain("RFQ参考·非盘口");
+    expect(impactHtml).toContain("参考买价 102.0000");
+    expect(impactHtml).not.toContain("执行价 102.0000");
+    const projected = projectVariationalReferences([row], new Map(), 100000, now);
+    expect(projected.rows[0].midpoint).toBe(100);
+    expect(projected.rows[0].topSpread).toBe(2);
+    expect(projected.rows[0].impactSpread).toBe(10);
+    expect(projected.sortResults.get(String(row.id))).toEqual({ bidPrice: 95, askPrice: 105 });
+    const other = { ...toTableRow(base), midpoint: 101, topSpread: 1, impactSpread: 1 };
+    expect(sortRows([other, ...projected.rows], { field: "midpoint", descending: false }, "top")[0].id).toBe(row.id);
+    expect(sortRows([other, ...projected.rows], { field: "spread", descending: true }, "impact")[0].id).toBe(row.id);
+    expect(sortRowsByImpactPrice([other, ...projected.rows], projected.sortResults, { field: "exchange", descending: false }, "askPrice")[0].id).toBe(row.id);
+    const expired = projectVariationalReferences([row], new Map(), 100000, now + 600001);
+    expect(expired.rows[0].midpoint).toBeNull();
+    expect(expired.rows[0].impactSpread).toBeNull();
+    expect(expired.sortResults.has(String(row.id))).toBe(false);
+    const unsupported = projectVariationalReferences([row], new Map(), 2000, now);
+    expect(unsupported.rows[0].impactSpread).toBeNull();
+    expect(renderPremium(row, "adaptive", new Set(), new Set(), "impact", 2000)).toContain("无对应规模报价");
+  });
+
+  test("shows selected-size RFQ even when the base quote is missing", () => {
+    const now = Date.now();
+    const base = perp("Binance", 3600, 0);
+    const market = asPerpMarket({ ...base.source, exchange: "Variational Omni", rawSymbol: "BTC-PERP",
+      variational: { contractType: "perpetual", nextFundingTime: null, quotesUpdatedAt: now,
+        longOpenInterest: null, shortOpenInterest: null, currentFunding: null, nextFunding: null,
+        quotes: [{ size: "size_1k", bid: 98, ask: 102 }] } });
+    const row = toTableRow(market);
+    const projected = projectVariationalReferences([row], new Map(), 1000, now);
+    expect(projected.rows[0].midpoint).toBeNull();
+    expect(projected.rows[0].impactSpread).toBe(4);
+    expect(projected.references.get(String(row.id))?.impact).toBeNull();
+    const html = renderPremium(row, "adaptive", new Set(), new Set(), "impact", 1000);
+    expect(html).toContain("参考买价 102.0000");
+    expect(html).toContain("缺少最小规模中间价");
+  });
+
+  test("shows Omni swap as a snapshot, not a chart leg", () => {
+    const base = perp("Binance", 3600, 0);
+    const market = asPerpMarket({
+      ...base.source, exchange: "Variational Omni", rawSymbol: "BTC-SWAP",
+      displaySymbol: "BTC-SWAP", variational: {
+        contractType: "swap", nextFundingTime: null, quotesUpdatedAt: null, quotes: [],
+        longOpenInterest: null, shortOpenInterest: null, lastFunding: null, nextFunding: null,
+      },
+    });
+    const html = renderPremium(toTableRow(market));
+    expect(html).toContain("Swap</span>");
+    expect(html).toContain("查看快照");
+    expect(html).toContain("参考快照");
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-controls="variational-snapshot-');
+  });
+
+  test("Omni perp displays its next prediction but never invents a settlement; swap has no scalar funding", () => {
+    const base = perp("Binance", 3600, 0.0001);
+    const common = { nextFundingTime: null, quotesUpdatedAt: null, quotes: [], longOpenInterest: null, shortOpenInterest: null };
+    const omni = { ...base.source, exchange: "Variational Omni" as const, rawSymbol: "BTC-PERP" };
+    const perpRow = toTableRow(asPerpMarket({ ...omni, variational: {
+      ...common, contractType: "perpetual", currentFunding: null, nextFunding: { annualizedRate: 0.876, intervalRate: 0.0001 },
+    } }));
+    const perpHtml = renderPremium({ ...perpRow, latestSettlementRate: 0.123456 });
+    expect(perpHtml).toContain("+0.0100%");
+    expect(perpHtml).not.toContain("+12.3456%");
+    const swapRow = toTableRow(asPerpMarket({ ...omni, rawSymbol: "BTC-SWAP", variational: {
+      ...common, contractType: "swap", lastFunding: null, nextFunding: null,
+    } }));
+    const swapHtml = renderPremium({ ...swapRow, predictedFundingRate: 0.0001, latestSettlementRate: 0.123456 });
+    expect(swapHtml).not.toContain("+0.0100%");
+    expect(swapHtml).not.toContain("+12.3456%");
+  });
+
+  test("Omni perp uses the official next annualized rate instead of reannualizing a rounded interval", () => {
+    const base = perp("Binance", 3600, 0.07623 / 8760);
+    const market = asPerpMarket({ ...base.source, exchange: "Variational Omni", rawSymbol: "BTC-PERP",
+      variational: { contractType: "perpetual", nextFundingTime: null, quotesUpdatedAt: null, quotes: [],
+        longOpenInterest: null, shortOpenInterest: null, currentFunding: null,
+        nextFunding: { annualizedRate: 0.07624, intervalRate: 0.07623 / 8760 } } });
+    const row = toTableRow(market);
+    const html = renderPremium(row);
+    expect(html).toContain("+7.6240%");
+    expect(html).not.toContain("+7.623%");
+    expect(predictedAnnualizedValue(row, 0.07623 / 8760)).toBeCloseTo(7.624);
+    expect(annualizedFundingValue(row, 0.07623 / 8760)).toBeCloseTo(7.623);
+    const fallback = asPerpMarket({ ...market.source, variational: { ...market.source.variational!,
+      contractType: "perpetual", currentFunding: null, nextFunding: { annualizedRate: null, intervalRate: 0.07623 / 8760 } } });
+    expect(predictedAnnualizedValue(toTableRow(fallback), 0.07623 / 8760)).toBeCloseTo(7.623);
+  });
 
   test("labels decimal official values and zero without changing percentage formatting", () => {
     const row = toTableRow(perp("Kraken", 3600, 0));

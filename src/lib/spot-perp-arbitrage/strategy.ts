@@ -256,10 +256,12 @@ export function computeStrategyRecommendations(
   const seenCombinations = new Set<string>();
 
   for (const buyMarket of markets) {
+    if (buyMarket.source.exchange === "Variational Omni") continue;
     const buyId = String(marketId(buyMarket));
     const buyPrices = impactPrices(impactResults.get(buyId));
     if (!buyPrices) continue;
     for (const sellMarket of markets) {
+      if (sellMarket.source.exchange === "Variational Omni") continue;
       const sellId = String(marketId(sellMarket));
       if (buyId === sellId || (settings.spotOnlyBuy && sellMarket.kind === "spot")) continue;
       const combinationKey = `${buyId}->${sellId}`;

@@ -15,7 +15,7 @@ export default function SearchPage() {
               </div>
               <div>
                 <h1 className="text-2xl font-bold text-white sm:text-3xl">现货 / 永续组合分析</h1>
-                <p className="mt-1 text-xs text-violet-300 sm:hidden">Spot · Perp</p>
+                <p className="mt-1 text-xs text-violet-300 sm:hidden">Spot · Perp · Swap 参考行情</p>
               </div>
             </div>
             <nav className="flex flex-wrap items-center gap-2" aria-label="市场工具导航">
@@ -23,7 +23,7 @@ export default function SearchPage() {
               <Link href="/funding" className="rounded-lg border border-blue-600/70 bg-blue-600/15 px-3 py-2 text-sm font-medium text-blue-200 transition-colors hover:bg-blue-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">资金费率监控</Link>
             </nav>
           </div>
-          <p className="max-w-4xl text-sm text-gray-400">在九家交易所中搜索现货与永续市场，按顺序组合两条腿，对齐可用历史并查看价差、比值、成交额与资金费率。</p>
+          <p className="max-w-4xl text-sm text-gray-400">搜索十家交易所的可用市场，区分 Spot、Perp 与 Variational Omni Swap。支持历史行情的市场可组合分析；Omni 试用版仅提供公开快照，不参与图表或盘口策略。</p>
         </header>
         <SpotPerpArbitrageController />
       </div>

@@ -17,7 +17,7 @@ import type { BookFrame, BookTarget, BookMode } from "./types";
 import { BookError } from "./types";
 import { baseQuantity, getBookQuantityUnit, isBinanceCoinmPerp } from "./metadata";
 
-const slugs: Record<BookTarget["exchange"], string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster" };
+const slugs: Record<Exclude<BookTarget["exchange"], "Variational Omni">, string> = { Hyperliquid: "hyperliquid", "Gate.io": "gateio", Binance: "binance", Lighter: "lighter", OKX: "okx", Bitget: "bitget", Bybit: "bybit", Kraken: "kraken", Aster: "aster" };
 type RawBook = { bids: unknown; asks: unknown; time?: unknown; sequence?: unknown; route: string };
 type PerpAdapterBook = { bids: Array<{ price: number; baseQty: number }>; asks: Array<{ price: number; baseQty: number }> } | null;
 export interface OrderBookRestDependencies {
@@ -38,6 +38,7 @@ function aggregateSamePrice(levels: ReturnType<typeof normalizeBookLevels>): Ret
 }
 async function fetchSpot(target: BookTarget, mode: BookMode, signal?: AbortSignal): Promise<RawBook> {
   const exchange = target.exchange;
+  if (exchange === "Variational Omni") throw new BookError("unsupported", "Variational Omni does not support order books");
   if (exchange === "Hyperliquid") {
     if (mode === "rpi") throw new BookError("unsupported", "Hyperliquid 不支持 RPI 盘口");
     const data = await fetchL2Book(target.rawSymbol, signal);
@@ -92,6 +93,7 @@ async function fetchSpot(target: BookTarget, mode: BookMode, signal?: AbortSigna
 }
 
 async function getRaw(target: BookTarget, mode: BookMode, signal?: AbortSignal, dependencies: OrderBookRestDependencies = {}): Promise<RawBook> {
+  if (target.exchange === "Variational Omni") throw new BookError("unsupported", "Variational Omni does not support order books");
   if (target.kind === "spot") return fetchSpot(target, mode, signal);
   if (mode === "rpi" && ["Hyperliquid", "Lighter", "Kraken", "Aster"].includes(target.exchange)) throw new BookError("unsupported", `${target.exchange} 不支持 RPI 盘口`);
   const exchange = target.exchange;

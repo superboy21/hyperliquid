@@ -1,5 +1,5 @@
 import { fetchPerpExchangeRates } from "../search";
-import { fetchSpotExchangeMarkets, SEARCH_EXCHANGES } from "../spot-search";
+import { fetchSpotExchangeMarkets, SEARCH_EXCHANGES, SPOT_SEARCH_EXCHANGES } from "../spot-search";
 import { asPerpMarket, asSpotMarket, type ArbitrageMarket } from "./model";
 import type { ArbitrageExchange, MarketKindFilter } from "./query";
 
@@ -10,7 +10,7 @@ export interface MarketSourceState {
 }
 
 export const INITIAL_MARKET_SOURCES: MarketSourceState[] = (["perp", "spot"] as const).flatMap(
-  (kind) => SEARCH_EXCHANGES.map((exchange) => ({ exchange, kind, status: "loading" as const })),
+  (kind) => (kind === "spot" ? SPOT_SEARCH_EXCHANGES : SEARCH_EXCHANGES).map((exchange) => ({ exchange, kind, status: "loading" as const })),
 );
 
 async function loadSource({ exchange, kind }: MarketSourceState, signal: AbortSignal) {

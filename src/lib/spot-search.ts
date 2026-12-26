@@ -2,6 +2,7 @@ import { fetchSpotCandlesWithLimit, type SpotCandlePoint } from "./spot-search-c
 import { spotFetch } from "./spot-fetch";
 import { hasRpiEndpoint, type BookMode } from "./rpi-book";
 
+/** Legacy shared search venue name; Omni is derivatives-only and has no spot transport. */
 export type SpotExchangeName =
   | "Hyperliquid"
   | "Gate.io"
@@ -11,7 +12,8 @@ export type SpotExchangeName =
   | "Bitget"
   | "Bybit"
   | "Kraken"
-  | "Aster";
+  | "Aster"
+  | "Variational Omni";
 
 export interface SpotMarketRow {
   exchange: SpotExchangeName;
@@ -60,6 +62,7 @@ const EXCHANGE_COLORS: Record<SpotExchangeName, string> = {
   Bybit: "orange",
   Kraken: "violet",
   Aster: "rose",
+  "Variational Omni": "lime",
 };
 
 const QUOTES = [
@@ -389,10 +392,12 @@ export function normalizeSpotMarkets(exchange: SpotExchangeName, payload: unknow
     case "Bybit": return normalizeBybit(payload, fetchedAt);
     case "Kraken": return normalizeKraken(payload, fetchedAt);
     case "Aster": return normalizeAster(payload, fetchedAt);
+    case "Variational Omni": return [];
   }
 }
 
-export const SEARCH_EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
+export const SPOT_SEARCH_EXCHANGES: readonly SpotExchangeName[] = ["Hyperliquid", "Gate.io", "Binance", "Lighter", "OKX", "Bitget", "Bybit", "Kraken", "Aster"];
+export const SEARCH_EXCHANGES: readonly SpotExchangeName[] = [...SPOT_SEARCH_EXCHANGES, "Variational Omni"];
 
 // ==================== Bitget rToken (Reality Protocol) 识别 ====================
 // rToken 现货（RAAPLUSDT 等）订单经券商路由至美股撮合，ticker BBO 反映真实可成交价，
@@ -431,6 +436,7 @@ export function clearBitgetRealityCache(): void {
 
 export async function fetchSpotExchangeMarkets(exchange: SpotExchangeName, signal?: AbortSignal): Promise<SpotMarketRow[]> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+  if (exchange === "Variational Omni") return [];
   const load = async () => {
     if (exchange === "Kraken" || exchange === "Aster") {
       const [pairs, tickers] = await Promise.all([
@@ -457,7 +463,7 @@ export async function fetchSpotExchangeMarkets(exchange: SpotExchangeName, signa
 }
 
 export async function fetchAllSpotMarkets(signal?: AbortSignal): Promise<SpotMarketRow[]> {
-  const settled = await Promise.allSettled(SEARCH_EXCHANGES.map((exchange) => fetchSpotExchangeMarkets(exchange, signal)));
+  const settled = await Promise.allSettled(SPOT_SEARCH_EXCHANGES.map((exchange) => fetchSpotExchangeMarkets(exchange, signal)));
   if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
   return settled.flatMap((result) => result.status === "fulfilled" ? result.value : []);
 }

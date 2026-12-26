@@ -1,7 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
+import { getVariationalReferenceQuote, getVariationalReferenceImpact } from "@/lib/adapters/variational-quotes";
+import VariationalSnapshot from "./VariationalSnapshot";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import type { ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 import { formatAnnualizedRate, formatPrice, formatVolume } from "@/lib/types";
@@ -68,6 +71,7 @@ interface Props {
   onStrategySelectAll: () => void;
   onStrategyDeselectAll: () => void;
   onSelect: (row: ArbitrageTableRow) => void;
+  timeZone?: ChartTimeZone;
 }
 
 const EXCHANGE_DOT_COLORS: Record<string, string> = {
@@ -80,6 +84,7 @@ const EXCHANGE_DOT_COLORS: Record<string, string> = {
   Bybit: "bg-orange-400",
   Kraken: "bg-violet-400",
   Aster: "bg-rose-400",
+  "Variational Omni": "bg-lime-400",
 };
 
 function formatSignedPercent(value: number, digits = 2): string {
@@ -124,6 +129,23 @@ function annualizedLabel(row: ArbitrageTableRow, value: number, average = false)
   return formatAnnualizedRate(value, row.market.kind === "perp" ? row.market.source.fundingInterval : 28800);
 }
 
+/** Omni's published next annualized rate avoids rounding drift in its interval rate. */
+export function predictedAnnualizedValue(row: ArbitrageTableRow, value: number): number | null {
+  const data = row.market.kind === "perp" ? row.market.source.variational : undefined;
+  const official = data?.contractType === "perpetual" ? data.nextFunding?.annualizedRate : null;
+  return typeof official === "number" && Number.isFinite(official)
+    ? official * 100
+    : annualizedFundingValue(row, value);
+}
+
+function predictedAnnualizedLabel(row: ArbitrageTableRow, value: number): string {
+  const data = row.market.kind === "perp" ? row.market.source.variational : undefined;
+  const official = data?.contractType === "perpetual" ? data.nextFunding?.annualizedRate : null;
+  return typeof official === "number" && Number.isFinite(official)
+    ? formatSignedPercent(official * 100, 4)
+    : annualizedLabel(row, value);
+}
+
 /** Raw (non-annualized) per-interval funding rate as a signed percentage. */
 function rawFundingRatePercent(row: ArbitrageTableRow, value: number): number | null {
   if (row.market.kind === "spot" || !Number.isFinite(value)) return null;
@@ -138,10 +160,12 @@ function rawFundingLabel(row: ArbitrageTableRow, value: number): string {
 }
 
 function valueForSort(row: ArbitrageTableRow, field: SortField, spreadMode: SpreadMode): number | string | null {
+  if (row.market.kind === "perp" && row.market.source.variational &&
+    (field === "latestSettlementRate" || (field === "predictedFundingRate" && row.market.source.variational.contractType === "swap"))) return null;
   if (field === "exchange") return row.exchange;
   if (field === "pair") return row.pair;
   if (field === "spread") return spreadMode === "top" ? row.topSpread : row.impactSpread;
-  if (field === "predictedFundingRate") return annualizedFundingValue(row, row.predictedFundingRate ?? Number.NaN);
+  if (field === "predictedFundingRate") return row.predictedFundingRate === null ? null : predictedAnnualizedValue(row, row.predictedFundingRate);
   if (field === "latestSettlementRate") return annualizedFundingValue(row, row.latestSettlementRate ?? Number.NaN);
   if (field === "averageFundingRate2d") return annualizedFundingValue(row, row.averageFundingRate2d ?? Number.NaN, true);
   if (field === "averageFundingRate7d") return annualizedFundingValue(row, row.averageFundingRate7d ?? Number.NaN, true);
@@ -163,7 +187,7 @@ function compareSortValues(
   return descending ? -comparison : comparison;
 }
 
-function sortRows(rows: readonly ArbitrageTableRow[], sort: TableSort, spreadMode: SpreadMode): ArbitrageTableRow[] {
+export function sortRows(rows: readonly ArbitrageTableRow[], sort: TableSort, spreadMode: SpreadMode): ArbitrageTableRow[] {
   return rows
     .map((row, index) => ({ row, index }))
     .sort((first, second) => compareSortValues(
@@ -174,7 +198,9 @@ function sortRows(rows: readonly ArbitrageTableRow[], sort: TableSort, spreadMod
     .map(({ row }) => row);
 }
 
-function impactPriceForSort(detail: ImpactSpreadDetailResult | undefined, field: ImpactPriceSort): number | null {
+type DisplayImpact = ImpactSpreadDetailResult | { bidPrice: number; askPrice: number };
+
+function impactPriceForSort(detail: DisplayImpact | undefined, field: ImpactPriceSort): number | null {
   if (detail === null || typeof detail !== "object") return null;
   const price = detail[field];
   return typeof price === "number" && Number.isFinite(price) ? price : null;
@@ -183,7 +209,7 @@ function impactPriceForSort(detail: ImpactSpreadDetailResult | undefined, field:
 /** Sort by an impact execution price while retaining the current table sort as the tie-breaker. */
 export function sortRowsByImpactPrice(
   rows: readonly ArbitrageTableRow[],
-  impactResults: ReadonlyMap<string, ImpactSpreadDetailResult>,
+  impactResults: ReadonlyMap<string, DisplayImpact>,
   sort: TableSort,
   field: ImpactPriceSort,
 ): ArbitrageTableRow[] {
@@ -198,6 +224,35 @@ export function sortRowsByImpactPrice(
         || first.index - second.index;
     })
     .map(({ row }) => row);
+}
+
+/** Table-only projection: RFQ references never enter strategy or order-book state. */
+export function projectVariationalReferences(
+  rows: readonly ArbitrageTableRow[],
+  impactResults: ReadonlyMap<string, ImpactSpreadDetailResult>,
+  impactNotional: number,
+  now: number,
+) {
+  const references = new Map<string, {
+    base: ReturnType<typeof getVariationalReferenceQuote>;
+    selected: ReturnType<typeof getVariationalReferenceQuote>;
+    impact: ReturnType<typeof getVariationalReferenceImpact>;
+  }>();
+  const sortResults = new Map<string, DisplayImpact>(impactResults);
+  const projectedRows = rows.map((row) => {
+    if (row.market.kind !== "perp" || row.exchange !== "Variational Omni") return row;
+    const data = row.market.source.variational;
+    const base = getVariationalReferenceQuote(data, "base", now);
+    const size = impactNotional === 1000 ? "size_1k" : impactNotional === 100000 ? "size_100k" : null;
+    const selected = size ? getVariationalReferenceQuote(data, size, now) : null;
+    const impact = getVariationalReferenceImpact(data, impactNotional, now);
+    const id = String(row.id);
+    references.set(id, { base, selected, impact });
+    if (selected) sortResults.set(id, { bidPrice: selected.bidPrice, askPrice: selected.askPrice });
+    else sortResults.delete(id);
+    return { ...row, midpoint: base?.mid ?? null, topSpread: base?.spread ?? null, impactSpread: selected?.spread ?? null };
+  });
+  return { rows: projectedRows, references, sortResults };
 }
 
 function displayNumber(value: number | null, formatter: (value: number) => string, className = "text-gray-300") {
@@ -268,19 +323,33 @@ export default function ArbitrageMarketTable({
   onStrategySelectAll,
   onStrategyDeselectAll,
   onSelect,
+  timeZone = "UTC+8",
 }: Props) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [sort, setSort] = useState<{ field: SortField; descending: boolean }>({
     field: "quoteTurnover24h",
     descending: true,
   });
   const [impactPriceSort, setImpactPriceSort] = useState<ImpactPriceSort | null>(null);
+  const [quoteClock, setQuoteClock] = useState(() => Date.now());
+  const hasOmni = rows.some((row) => row.exchange === "Variational Omni");
+  useEffect(() => {
+    if (!hasOmni) return;
+    const initial = window.setTimeout(() => setQuoteClock(Date.now()), 0);
+    const timer = window.setInterval(() => setQuoteClock(Date.now()), 3000);
+    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
+  }, [hasOmni]);
+  const projection = useMemo(
+    () => projectVariationalReferences(rows, impactResults, impactNotional, quoteClock),
+    [rows, impactResults, impactNotional, quoteClock],
+  );
 
   const sortedRows = useMemo(() => {
     if (spreadMode === "impact" && impactPriceSort !== null) {
-      return sortRowsByImpactPrice(rows, impactResults, sort, impactPriceSort);
+      return sortRowsByImpactPrice(projection.rows, projection.sortResults, sort, impactPriceSort);
     }
-    return sortRows(rows, sort, spreadMode);
-  }, [rows, sort, spreadMode, impactPriceSort, impactResults]);
+    return sortRows(projection.rows, sort, spreadMode);
+  }, [projection, sort, spreadMode, impactPriceSort]);
 
   const toggleSort = (field: SortField) => {
     setImpactPriceSort(null);
@@ -457,10 +526,19 @@ export default function ArbitrageMarketTable({
         <tbody className="divide-y divide-gray-700">
           {sortedRows.map((row) => {
             const id = String(row.id);
+            const omni = row.market.kind === "perp" ? row.market.source.variational : undefined;
+            const expanded = Boolean(omni && expandedId === id);
+            const detailId = `variational-snapshot-${encodeURIComponent(id)}`;
+            const select = () => {
+              if (omni) setExpandedId((current) => current === id ? null : id);
+              else onSelect(row);
+            };
             const leg1 = selectedLeg1Id === id;
             const leg2 = selectedLeg2Id === id;
             const strategyIncluded = !strategyExcludedMarketIds.has(id);
             const impact = impactResults.get(id);
+            const reference = projection.references.get(id);
+            const referenceTitle = (updatedAtMs: number) => `RFQ 参考报价 · ${formatChartDateTime(updatedAtMs, timeZone)} ${timeZone}；缓存最长 600 秒，不代表可成交或真实盘口深度`;
             const waitingForSpread = spreadMode === "impact" ? impactLoading.has(id) : detailLoading.has(id);
             const showTickerBboWarning = spreadMode === "top" && row.market.kind === "spot" && row.topSpread !== null && row.topSpreadSource === "ticker-bbo";
             const premiumSource = (row.exchange === "Kraken" || row.exchange === "Aster") && row.market.kind === "perp"
@@ -471,16 +549,19 @@ export default function ArbitrageMarketTable({
                   : "Aster 官方溢价（premiumIndexKlines，未文档化接口）"
               : undefined;
             return (
+              <Fragment key={id}>
               <tr
-                key={id}
                 role="button"
                 tabIndex={0}
-                aria-pressed={leg1 || leg2}
-                onClick={() => onSelect(row)}
+                aria-pressed={omni ? undefined : leg1 || leg2}
+                aria-expanded={omni ? expanded : undefined}
+                aria-controls={omni ? detailId : undefined}
+                aria-label={omni ? `${row.exchange} ${row.pair} 参考快照` : undefined}
+                onClick={select}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    onSelect(row);
+                    select();
                   }
                 }}
                 className={`cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400 ${
@@ -491,7 +572,9 @@ export default function ArbitrageMarketTable({
                   <td className="px-2.5 py-2 align-middle" onClick={(event) => event.stopPropagation()}>
                     <input
                       type="checkbox"
-                      checked={strategyIncluded}
+                      checked={!omni && strategyIncluded}
+                      disabled={Boolean(omni)}
+                      title={omni ? "该市场暂不支持策略" : undefined}
                       aria-label={`${strategyIncluded ? "取消" : "加入"}策略：${row.exchange} ${row.pair}`}
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
@@ -507,13 +590,19 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2">
                   <div className="flex items-center gap-1.5 whitespace-nowrap">
                     <span className="text-xs font-medium text-white" title={row.market.kind === "perp" && row.market.source.displaySymbol ? row.market.source.rawSymbol : undefined}>{row.pair}</span>
-                    <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${row.market.kind === "spot" ? "bg-emerald-500/15 text-emerald-300" : "bg-indigo-500/15 text-indigo-300"}`}>{row.market.kind === "spot" ? "Spot" : row.exchange === "OKX" && row.market.source.rawSymbol?.includes("-USD_UM_XPERP-") ? "X-Perp" : "Perp"}</span>
+                    <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${row.market.kind === "spot" ? "bg-emerald-500/15 text-emerald-300" : omni?.contractType === "swap" ? "bg-lime-500/15 text-lime-300" : "bg-indigo-500/15 text-indigo-300"}`}>{row.market.kind === "spot" ? "Spot" : omni?.contractType === "swap" ? "Swap" : row.exchange === "OKX" && row.market.source.rawSymbol?.includes("-USD_UM_XPERP-") ? "X-Perp" : "Perp"}</span>
+                    {omni && <span className="text-[10px] text-lime-400">{expanded ? "收起快照" : "查看快照"}</span>}
                     {comboMode && leg1 && <span className="rounded bg-indigo-500 px-1 py-0.5 text-[8px] font-bold text-white">腿1</span>}
                     {comboMode && leg2 && <span className="rounded bg-fuchsia-500 px-1 py-0.5 text-[8px] font-bold text-white">腿2</span>}
                     {(detailErrors.has(id) || (spreadMode === "impact" && impactErrors.has(id))) && <span className="text-[10px] font-bold text-amber-400" title="部分详情加载失败" aria-label="部分详情加载失败">!</span>}
                   </div>
                 </td>
-                <td className="px-2.5 py-2 text-right">{displayNumber(row.midpoint, formatPrice)}</td>
+                <td className="px-2.5 py-2 text-right">
+                  {reference ? <div className="flex flex-col items-end gap-px" title={reference.base ? referenceTitle(reference.base.updatedAtMs) : "无有效参考报价/过期"}>
+                    {displayNumber(row.midpoint, formatPrice)}
+                    <span className="whitespace-nowrap text-[9px] text-amber-400">{reference.base ? "RFQ 参考中间价" : "无有效参考报价/过期"}</span>
+                  </div> : displayNumber(row.midpoint, formatPrice)}
+                </td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.indexPrice, formatPrice)}</td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.change24h, (value) => formatSignedPercent(value), row.change24h !== null && row.change24h > 0 ? "text-green-400" : row.change24h !== null && row.change24h < 0 ? "text-red-400" : "text-gray-400")}</td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.premium, (value) => formatSignedPercent(value * 100, 4), row.premium !== null && row.premium > 0 ? "text-green-400" : row.premium !== null && row.premium < 0 ? "text-red-400" : "text-gray-400")}</td>
@@ -525,11 +614,11 @@ export default function ArbitrageMarketTable({
                   )}
                 </td>
                 <td className="px-2.5 py-2 text-right">
-                  {row.predictedFundingRate === null ? (
+                  {omni?.contractType === "swap" || row.predictedFundingRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
                     <div className="flex flex-col items-end gap-px">
-                      <span className={`whitespace-nowrap font-mono text-xs ${row.predictedFundingRate > 0 ? "text-green-400" : row.predictedFundingRate < 0 ? "text-red-400" : "text-gray-400"}`}>{annualizedLabel(row, row.predictedFundingRate)}</span>
+                      <span className={`whitespace-nowrap font-mono text-xs ${row.predictedFundingRate > 0 ? "text-green-400" : row.predictedFundingRate < 0 ? "text-red-400" : "text-gray-400"}`}>{predictedAnnualizedLabel(row, row.predictedFundingRate)}</span>
                       <span className="whitespace-nowrap font-mono text-[10px] text-gray-500">{rawFundingLabel(row, row.predictedFundingRate)}</span>
                     </div>
                   )}
@@ -538,7 +627,19 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.openInterestNotional, formatVolume, "text-gray-400")}</td>
                 <td className="px-2.5 py-2 text-right" title={detailErrors.has(id) ? "详情加载失败" : undefined}>{detailLoading.has(id) ? <span className="inline-block h-3 w-3 animate-spin rounded-full border border-gray-600 border-b-indigo-400 motion-reduce:animate-none" /> : displayNumber(row.historicalVolatility, (value) => `${value.toFixed(2)}%`, "text-orange-400")}</td>
                 <td className="px-2.5 py-2 text-right" title={impactErrors.has(id) || detailErrors.has(id) ? "价差加载失败" : undefined}>
-                  {waitingForSpread ? (
+                  {reference ? (
+                    <div className="flex flex-col items-end gap-px" title={(spreadMode === "top" ? reference.base : reference.selected) ? referenceTitle((spreadMode === "top" ? reference.base : reference.selected)!.updatedAtMs) : "参考报价不可用"}>
+                      {displayNumber(spreadMode === "top" ? row.topSpread : row.impactSpread, (value) => `${value.toFixed(4)}%`)}
+                      <span className="whitespace-nowrap text-[9px] text-amber-400">{spreadMode === "top"
+                        ? reference.base ? "RFQ参考·最小规模" : "无有效参考报价/过期"
+                        : impactNotional !== 1000 && impactNotional !== 100000 ? "无对应规模报价" : reference.selected ? "RFQ参考·非盘口" : "无有效参考报价/过期"}</span>
+                      {spreadMode === "impact" && reference.selected && <>
+                        <span className="whitespace-nowrap font-mono text-[10px] text-gray-500">买入 {reference.impact ? formatSignedPercent(reference.impact.buyImpactSpread, 4) : "--"} · 参考买价 {formatPrice(reference.selected.askPrice)}</span>
+                        <span className="whitespace-nowrap font-mono text-[10px] text-gray-500">卖出 {reference.impact ? formatSignedPercent(reference.impact.sellImpactSpread, 4) : "--"} · 参考卖价 {formatPrice(reference.selected.bidPrice)}</span>
+                        {!reference.impact && <span className="text-[9px] text-gray-500">缺少最小规模中间价，无法计算单边价差</span>}
+                      </>}
+                    </div>
+                  ) : waitingForSpread ? (
                     <span className="inline-block h-3 w-3 animate-spin rounded-full border border-gray-600 border-b-indigo-400 motion-reduce:animate-none" />
                   ) : spreadMode === "impact" && impact === "insufficient" ? (
                     <span className="text-xs text-amber-400">深度不足</span>
@@ -559,9 +660,9 @@ export default function ArbitrageMarketTable({
                     </div>
                   )}
                 </td>
-                <td className="px-2.5 py-2 text-right"><span className="whitespace-nowrap font-mono text-xs text-gray-300">{fundingIntervalLabel(row)}</span></td>
+                <td className="px-2.5 py-2 text-right"><span className="whitespace-nowrap font-mono text-xs text-gray-300">{omni?.contractType === "swap" ? "每交易日" : fundingIntervalLabel(row)}</span></td>
                 <td className="px-2.5 py-2 text-right">
-                  {row.latestSettlementRate === null ? (
+                  {omni || row.latestSettlementRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
                     <div className="flex flex-col items-end gap-px">
@@ -574,6 +675,10 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2 text-right">{row.averageFundingRate7d === null ? <span className="text-gray-600">--</span> : <span className={`whitespace-nowrap font-mono text-xs ${rateSignClass(row.averageFundingRate7d)}`}>{annualizedLabel(row, row.averageFundingRate7d, true)}</span>}</td>
                 <td className="px-2.5 py-2 text-right">{row.averageFundingRate30d === null ? <span className="text-gray-600">--</span> : <span className={`whitespace-nowrap font-mono text-xs ${rateSignClass(row.averageFundingRate30d)}`}>{annualizedLabel(row, row.averageFundingRate30d, true)}</span>}</td>
               </tr>
+              {omni && expanded && row.market.kind === "perp" && (
+                <tr id={detailId}><td colSpan={strategyOpen ? 19 : 18} className="px-3 py-3"><VariationalSnapshot data={omni} markPrice={row.market.source.markPrice} timeZone={timeZone} /></td></tr>
+              )}
+              </Fragment>
             );
           })}
         </tbody>

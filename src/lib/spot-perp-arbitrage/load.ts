@@ -1,6 +1,6 @@
 import { fetchSearchCandles, type CandleFetchOptions, type SearchCandleResult, type SearchChartInterval } from "../search-candles";
 import { fetchSpotCandles, type SpotCandleResult } from "../spot-search-candles";
-import type { ArbitrageMarket, PerpMarket, SpotMarket } from "./model";
+import { supportsMarketCharts, type ArbitrageMarket, type PerpMarket, type SpotMarket } from "./model";
 import { normalizePerpSeries, normalizeSpotSeries, type LegSeries } from "./series";
 
 export interface LoadedPerpLeg {
@@ -26,6 +26,7 @@ export async function loadMarketCandles(
   signal?: AbortSignal,
   options: CandleFetchOptions = {},
 ): Promise<LoadedLeg> {
+  if (!supportsMarketCharts(market)) throw new Error("Market charts are unsupported");
   if (market.kind === "perp") {
     const original = await fetchSearchCandles(market.source, interval, signal, options);
     return { kind: "perp", market, original, series: normalizePerpSeries(market, original) };

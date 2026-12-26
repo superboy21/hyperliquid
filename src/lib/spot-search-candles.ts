@@ -30,7 +30,7 @@ const INTERVAL_MS: Record<SpotChartInterval, number> = {
   "1h": 3_600_000, "5m": 300_000, "1m": 60_000,
 };
 
-const MAX_CANDLES: Record<SpotExchangeName, number> = {
+const MAX_CANDLES: Record<Exclude<SpotExchangeName, "Variational Omni">, number> = {
   Binance: 1000, OKX: 300, "Gate.io": 1000, Bitget: 1000, Hyperliquid: 5000, Lighter: 500, Bybit: 1000, Kraken: 721, Aster: 1000,
 };
 
@@ -265,6 +265,7 @@ export async function fetchSpotCandlesWithLimit(
   signal?: AbortSignal,
   options: SpotCandleFetchOptions = {},
 ): Promise<SpotCandleResult> {
+  if (row.exchange === "Variational Omni") throw new Error("Variational Omni spot candles are unsupported");
   const limit = Math.max(1, Math.min(Math.trunc(requestedLimit), MAX_CANDLES[row.exchange]));
 
   // Bitget 现货的日线/周线需要 rToken 探测降级。
@@ -301,5 +302,6 @@ export function fetchSpotCandles(
   signal?: AbortSignal,
   options: SpotCandleFetchOptions = {},
 ): Promise<SpotCandleResult> {
+  if (row.exchange === "Variational Omni") return Promise.reject(new Error("Variational Omni spot candles are unsupported"));
   return fetchSpotCandlesWithLimit(row, interval, MAX_CANDLES[row.exchange], signal, options);
 }

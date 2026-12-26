@@ -93,6 +93,7 @@ import {
   type TimedClose,
 } from "@/lib/spot-perp-arbitrage";
 import { estimateDailyPairVaR, estimatePairHistoricalVolatility, estimateSimpleReturnRegression } from "@/lib/spot-perp-arbitrage/pair-risk";
+import { supportsMarketCharts, supportsMarketDepth } from "@/lib/spot-perp-arbitrage/model";
 import { resolvePairBeta } from "@/lib/spot-perp-arbitrage/pair-beta-selection";
 import { filterInChartTimeSelection, filterTimedInChartTimeSelection, type ChartTimeSelection } from "@/lib/spot-perp-arbitrage/chart-time-selection";
 import { selectPairFitWindow, fitWindowFromViewport, type PairFitWindowMode, type PairFitWindowSpec } from "@/lib/spot-perp-arbitrage/pair-fit-window";
@@ -672,11 +673,12 @@ export default function SpotPerpArbitrageController() {
     }));
     const enqueueSpot = createMarketLane({ concurrency: 3, delayMs: 0 }, controller.signal, fetchSpot);
     return (batch) => {
-      loadOpenInterest(batch, controller.signal);
-      setDetailLoading((current) => markLoading(current, batch));
-      const lanes = partitionProgressiveDetailRates(batch.flatMap((m) => m.kind === "perp" ? [m.source] : []));
+      const supported = batch.filter(supportsMarketCharts);
+      loadOpenInterest(supported, controller.signal);
+      setDetailLoading((current) => markLoading(current, supported));
+      const lanes = partitionProgressiveDetailRates(supported.flatMap((m) => m.kind === "perp" ? [m.source] : []));
       for (const { name, enqueue } of enqueuePerp) enqueue(lanes[name]);
-      enqueueSpot(batch.flatMap((m) => m.kind === "spot" ? [m.source] : []));
+      enqueueSpot(supported.flatMap((m) => m.kind === "spot" ? [m.source] : []));
     };
   }, [loadOpenInterest]));
 
@@ -717,8 +719,9 @@ export default function SpotPerpArbitrageController() {
     };
     const enqueue = createMarketLane({ concurrency: 2, delayMs: 100 }, controller.signal, fetchImpact);
     return (batch) => {
-      setImpactLoading((current) => markLoading(current, batch));
-      enqueue(batch);
+      const supported = batch.filter(supportsMarketDepth);
+      setImpactLoading((current) => markLoading(current, supported));
+      enqueue(supported);
     };
   }, [strategyOpen]));
 
@@ -796,7 +799,7 @@ export default function SpotPerpArbitrageController() {
     };
     const enqueue = createMarketLane({ concurrency: 2, delayMs: 100 }, controller.signal, fetchPremium);
     return (batch) => {
-      const markets = batch.filter((market) => market.kind === "perp");
+      const markets = batch.filter((market): market is Extract<ArbitrageMarket, { kind: "perp" }> => market.kind === "perp" && supportsMarketDepth(market));
       if (!markets.length) return;
       setPremiumIndexLoading((current) => markLoading(current, markets));
       const kraken = mode === "adaptive" ? markets.filter((market) => market.source.exchange === "Kraken") : [];
@@ -826,7 +829,7 @@ export default function SpotPerpArbitrageController() {
     [appliedImpactNotional, strategyDraft, strategyRecommendationLimit],
   );
   const strategyEligibleMarkets = useMemo(
-    () => searchResult.markets.filter((market) => !strategyExcludedMarketIds.has(String(marketId(market)))),
+    () => searchResult.markets.filter((market) => supportsMarketDepth(market) && supportsMarketCharts(market) && !strategyExcludedMarketIds.has(String(marketId(market)))),
     [searchResult.markets, strategyExcludedMarketIds],
   );
   // 资金费率直接取自搜索结果表（tableRows），保证策略表与主表口径一致。
@@ -1343,6 +1346,7 @@ export default function SpotPerpArbitrageController() {
   }, [chartInterval, chartPayload, chartTransportRange, combinationPlan, btcBenchmark]);
 
   const selectMarket = (market: ArbitrageMarket) => {
+    if (!supportsMarketCharts(market)) return;
     setStrategyChartOverride(null);
     setSelectedRecommendationKey(null);
     setExactTimeSelection(null);
@@ -1500,7 +1504,7 @@ export default function SpotPerpArbitrageController() {
       <section className="rounded-lg border border-gray-700 bg-gray-800/70 p-3 sm:p-4" aria-label="套利市场搜索">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <CurrencyPicker id="spot-quote" label="现货报价币" emptyHint="未选择时不显示现货" options={SPOT_QUOTE_FILTERS} labels={QUOTE_LABELS} selected={spotQuotes} onChange={setSpotQuotes} />
-          <CurrencyPicker id="perp-settlement" label="永续结算币" emptyHint="未选择时不显示永续" options={PERP_SETTLEMENT_FILTERS} labels={SETTLEMENT_LABELS} selected={perpSettlement} onChange={setPerpSettlement} />
+          <CurrencyPicker id="perp-settlement" label="衍生品结算币" emptyHint="未选择时不显示衍生品" options={PERP_SETTLEMENT_FILTERS} labels={SETTLEMENT_LABELS} selected={perpSettlement} onChange={setPerpSettlement} />
           <div className="min-w-0 flex-1">
             <label htmlFor="arbitrage-market-search" className="sr-only">搜索现货与永续市场</label>
             <div className="relative">
@@ -1516,7 +1520,7 @@ export default function SpotPerpArbitrageController() {
               {query && <button type="button" onClick={() => setQuery("")} aria-label="清空搜索" className="absolute right-3 top-1/2 -translate-y-1/2 rounded text-gray-500 hover:text-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">✕</button>}
             </div>
           </div>
-          <div className="flex shrink-0 gap-2" role="group" aria-label="只看市场类型">
+          <div className="flex shrink-0 flex-wrap gap-2" role="group" aria-label="只看市场类型">
             <button
               type="button"
               aria-pressed={marketFilter === "spot"}
@@ -1555,6 +1559,7 @@ export default function SpotPerpArbitrageController() {
             })}
           </div>
           <MarketSourceStatus sources={marketSources} onRetry={(source) => void sourceSession.current?.retry(source)} />
+          {(selectedExchanges.size === 0 || selectedExchanges.has("Variational Omni")) && <span className="text-lime-300/80">Variational Omni 试用：仅公开快照；按合约类型标识，暂无 K线/结算历史/真实盘口</span>}
           {validSearch && searchResult.markets.length > 0 && (
             <>
               <span className="text-gray-400">{searchResult.markets.length} 个匹配市场</span>
@@ -1881,6 +1886,7 @@ export default function SpotPerpArbitrageController() {
             premiumIndexLoading={premiumIndexLoading}
             premiumIndexErrors={premiumIndexErrors}
             onSelect={(row) => selectMarket(row.market)}
+            timeZone={chartTimeZone}
           />
         </>
       )}
