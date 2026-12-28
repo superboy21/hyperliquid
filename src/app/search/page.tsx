@@ -23,7 +23,7 @@ export default function SearchPage() {
               <Link href="/funding" className="rounded-lg border border-blue-600/70 bg-blue-600/15 px-3 py-2 text-sm font-medium text-blue-200 transition-colors hover:bg-blue-600/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">资金费率监控</Link>
             </nav>
           </div>
-          <p className="max-w-4xl text-sm text-gray-400">搜索十家交易所的可用市场，区分 Spot、Perp 与 Variational Omni Swap。支持历史行情的市场可组合分析；Omni 试用版仅提供公开快照，不参与图表或盘口策略。</p>
+          <p className="max-w-4xl text-sm text-gray-400">跨十家交易所搜索 Spot、Perp 与 Variational Omni Swap。选择支持 K 线的市场进行组合分析，或展开 Omni 行，查看官方快照与标记价采样对比。</p>
         </header>
         <SpotPerpArbitrageController />
       </div>

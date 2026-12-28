@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import { getVariationalReferenceQuote, getVariationalReferenceImpact } from "@/lib/adapters/variational-quotes";
 import VariationalSnapshot from "./VariationalSnapshot";
+import VariationalHistory from "./VariationalHistory";
+import { TapeAverageCell, useOmniTape, type TapeRow } from "./OmniTapeReferences";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import type { ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 import { formatAnnualizedRate, formatPrice, formatVolume } from "@/lib/types";
@@ -159,7 +161,16 @@ function rawFundingLabel(row: ArbitrageTableRow, value: number): string {
   return percent === null ? "--" : formatSignedPercent(percent, 4);
 }
 
-function valueForSort(row: ArbitrageTableRow, field: SortField, spreadMode: SpreadMode): number | string | null {
+function valueForSort(row: TapeRow, field: SortField, spreadMode: SpreadMode): number | string | null {
+  if (row.exchange === "Variational Omni" && row.market.kind === "perp") {
+    if (field === "change24h") return row.tape?.summary?.change24h ?? null;
+    if (field === "historicalVolatility") return row.tape?.history?.volatility ?? null;
+    const days = field === "averageFundingRate2d" ? 2 : field === "averageFundingRate7d" ? 7 : field === "averageFundingRate30d" ? 30 : null;
+    if (days) {
+      const rate = row.tape?.history?.averages[days].rate;
+      return row.market.source.variational?.contractType === "perpetual" && rate != null ? rate * 100 : null;
+    }
+  }
   if (row.market.kind === "perp" && row.market.source.variational &&
     (field === "latestSettlementRate" || (field === "predictedFundingRate" && row.market.source.variational.contractType === "swap"))) return null;
   if (field === "exchange") return row.exchange;
@@ -187,7 +198,7 @@ function compareSortValues(
   return descending ? -comparison : comparison;
 }
 
-export function sortRows(rows: readonly ArbitrageTableRow[], sort: TableSort, spreadMode: SpreadMode): ArbitrageTableRow[] {
+export function sortRows(rows: readonly TapeRow[], sort: TableSort, spreadMode: SpreadMode): TapeRow[] {
   return rows
     .map((row, index) => ({ row, index }))
     .sort((first, second) => compareSortValues(
@@ -208,11 +219,11 @@ function impactPriceForSort(detail: DisplayImpact | undefined, field: ImpactPric
 
 /** Sort by an impact execution price while retaining the current table sort as the tie-breaker. */
 export function sortRowsByImpactPrice(
-  rows: readonly ArbitrageTableRow[],
+  rows: readonly TapeRow[],
   impactResults: ReadonlyMap<string, DisplayImpact>,
   sort: TableSort,
   field: ImpactPriceSort,
-): ArbitrageTableRow[] {
+): TapeRow[] {
   const headerSortedRows = sortRows(rows, sort, "impact");
   return headerSortedRows
     .map((row, index) => ({ row, index, price: impactPriceForSort(impactResults.get(String(row.id)), field) }))
@@ -228,7 +239,7 @@ export function sortRowsByImpactPrice(
 
 /** Table-only projection: RFQ references never enter strategy or order-book state. */
 export function projectVariationalReferences(
-  rows: readonly ArbitrageTableRow[],
+  rows: readonly TapeRow[],
   impactResults: ReadonlyMap<string, ImpactSpreadDetailResult>,
   impactNotional: number,
   now: number,
@@ -326,13 +337,15 @@ export default function ArbitrageMarketTable({
   timeZone = "UTC+8",
 }: Props) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [compare, setCompare] = useState("");
+  const tape = useOmniTape(rows, expandedId, compare);
   const [sort, setSort] = useState<{ field: SortField; descending: boolean }>({
     field: "quoteTurnover24h",
     descending: true,
   });
   const [impactPriceSort, setImpactPriceSort] = useState<ImpactPriceSort | null>(null);
   const [quoteClock, setQuoteClock] = useState(() => Date.now());
-  const hasOmni = rows.some((row) => row.exchange === "Variational Omni");
+  const hasOmni = tape.enabled;
   useEffect(() => {
     if (!hasOmni) return;
     const initial = window.setTimeout(() => setQuoteClock(Date.now()), 0);
@@ -340,8 +353,8 @@ export default function ArbitrageMarketTable({
     return () => { window.clearTimeout(initial); window.clearInterval(timer); };
   }, [hasOmni]);
   const projection = useMemo(
-    () => projectVariationalReferences(rows, impactResults, impactNotional, quoteClock),
-    [rows, impactResults, impactNotional, quoteClock],
+    () => projectVariationalReferences(tape.rows, impactResults, impactNotional, quoteClock),
+    [tape.rows, impactResults, impactNotional, quoteClock],
   );
 
   const sortedRows = useMemo(() => {
@@ -373,7 +386,8 @@ export default function ArbitrageMarketTable({
     : sort;
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-700 bg-gray-800">
+    <div className="rounded-lg border border-gray-700 bg-gray-800">
+      <div className="overflow-x-auto rounded-lg">
       <table className={`w-full ${strategyOpen ? "min-w-[1780px]" : "min-w-[1680px]"}`}>
         <thead>
           <tr className="border-b border-gray-700 bg-gray-800/95">
@@ -528,9 +542,17 @@ export default function ArbitrageMarketTable({
             const id = String(row.id);
             const omni = row.market.kind === "perp" ? row.market.source.variational : undefined;
             const expanded = Boolean(omni && expandedId === id);
+            const summary = row.tape?.summary;
+            const history = row.tape?.history;
+            const delayed = Boolean(history && quoteClock - history.sampledAt > 30 * 60_000);
+            const change = omni ? summary?.change24h ?? null : row.change24h;
+            const gap = summary?.gap24h;
             const detailId = `variational-snapshot-${encodeURIComponent(id)}`;
             const select = () => {
-              if (omni) setExpandedId((current) => current === id ? null : id);
+              if (omni) {
+                setCompare("");
+                setExpandedId((current) => current === id ? null : id);
+              }
               else onSelect(row);
             };
             const leg1 = selectedLeg1Id === id;
@@ -556,7 +578,7 @@ export default function ArbitrageMarketTable({
                 aria-pressed={omni ? undefined : leg1 || leg2}
                 aria-expanded={omni ? expanded : undefined}
                 aria-controls={omni ? detailId : undefined}
-                aria-label={omni ? `${row.exchange} ${row.pair} 参考快照` : undefined}
+                aria-label={omni ? `${row.exchange} ${row.pair} 参考快照与历史` : undefined}
                 onClick={select}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
@@ -591,11 +613,19 @@ export default function ArbitrageMarketTable({
                   <div className="flex items-center gap-1.5 whitespace-nowrap">
                     <span className="text-xs font-medium text-white" title={row.market.kind === "perp" && row.market.source.displaySymbol ? row.market.source.rawSymbol : undefined}>{row.pair}</span>
                     <span className={`rounded px-1 py-0.5 text-[8px] font-semibold uppercase tracking-wide ${row.market.kind === "spot" ? "bg-emerald-500/15 text-emerald-300" : omni?.contractType === "swap" ? "bg-lime-500/15 text-lime-300" : "bg-indigo-500/15 text-indigo-300"}`}>{row.market.kind === "spot" ? "Spot" : omni?.contractType === "swap" ? "Swap" : row.exchange === "OKX" && row.market.source.rawSymbol?.includes("-USD_UM_XPERP-") ? "X-Perp" : "Perp"}</span>
-                    {omni && <span className="text-[10px] text-lime-400">{expanded ? "收起快照" : "查看快照"}</span>}
+                    {omni && <span className="text-[10px] text-lime-400">{expanded ? "收起快照与历史" : "查看快照与历史"}</span>}
                     {comboMode && leg1 && <span className="rounded bg-indigo-500 px-1 py-0.5 text-[8px] font-bold text-white">腿1</span>}
                     {comboMode && leg2 && <span className="rounded bg-fuchsia-500 px-1 py-0.5 text-[8px] font-bold text-white">腿2</span>}
                     {(detailErrors.has(id) || (spreadMode === "impact" && impactErrors.has(id))) && <span className="text-[10px] font-bold text-amber-400" title="部分详情加载失败" aria-label="部分详情加载失败">!</span>}
                   </div>
+                  {omni && <div className="mt-0.5 flex gap-2 whitespace-nowrap text-[10px] text-gray-400">
+                    {summary?.category && <span title="Omni Tape 第三方资产分类">{summary.category}</span>}
+                    {gap && <span title={`Omni Tape · 24h 预测年化与可比外所中位数的平均差。${gap.n} 次中高于 ${gap.above} 次、低于 ${gap.below} 次；非策略信号。`}>
+                      24h 费差 {gap.avg >= 0 ? "+" : ""}{(gap.avg * 100).toFixed(2)} 个百分点
+                    </span>}
+                    {row.tape?.error && <span className="text-amber-400">历史失败，展开重试</span>}
+                    {!history && !row.tape?.loading && !row.tape?.error && <span>展开加载历史</span>}
+                  </div>}
                 </td>
                 <td className="px-2.5 py-2 text-right">
                   {reference ? <div className="flex flex-col items-end gap-px" title={reference.base ? referenceTitle(reference.base.updatedAtMs) : "无有效参考报价/过期"}>
@@ -604,7 +634,12 @@ export default function ArbitrageMarketTable({
                   </div> : displayNumber(row.midpoint, formatPrice)}
                 </td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.indexPrice, formatPrice)}</td>
-                <td className="px-2.5 py-2 text-right">{displayNumber(row.change24h, (value) => formatSignedPercent(value), row.change24h !== null && row.change24h > 0 ? "text-green-400" : row.change24h !== null && row.change24h < 0 ? "text-red-400" : "text-gray-400")}</td>
+                <td className="px-2.5 py-2 text-right">
+                  {displayNumber(change, (value) => formatSignedPercent(value), rateSignClass(change ?? 0))}
+                  {omni && summary && change !== null && <div className="whitespace-nowrap text-[9px] text-amber-400" title={`Omni Tape 标记价采样 · ${formatChartDateTime(summary.sampledAt, timeZone)} ${timeZone} · 对比约 24 小时前的采样（允许偏差 2 小时）`}>
+                    Mark 参考{quoteClock - summary.sampledAt > 30 * 60_000 ? " · 延迟" : ""}
+                  </div>}
+                </td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.premium, (value) => formatSignedPercent(value * 100, 4), row.premium !== null && row.premium > 0 ? "text-green-400" : row.premium !== null && row.premium < 0 ? "text-red-400" : "text-gray-400")}</td>
                 <td className="px-2.5 py-2 text-right" title={premiumIndexErrors.has(id) ? "溢价指数加载失败" : premiumSource} aria-label={premiumSource && row.premiumIndex !== null ? `${formatSignedPercent(row.premiumIndex * 100, 4)}，${premiumSource}` : undefined}>
                   {premiumIndexLoading.has(id) ? (
@@ -625,7 +660,13 @@ export default function ArbitrageMarketTable({
                 </td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.quoteTurnover24h, formatVolume, "text-gray-400")}</td>
                 <td className="px-2.5 py-2 text-right">{displayNumber(row.openInterestNotional, formatVolume, "text-gray-400")}</td>
-                <td className="px-2.5 py-2 text-right" title={detailErrors.has(id) ? "详情加载失败" : undefined}>{detailLoading.has(id) ? <span className="inline-block h-3 w-3 animate-spin rounded-full border border-gray-600 border-b-indigo-400 motion-reduce:animate-none" /> : displayNumber(row.historicalVolatility, (value) => `${value.toFixed(2)}%`, "text-orange-400")}</td>
+                <td className="px-2.5 py-2 text-right" title={detailErrors.has(id) ? "详情加载失败" : undefined}>
+                  {detailLoading.has(id) || row.tape?.loading ? <span aria-label="正在加载历史" className="inline-block h-3 w-3 animate-spin rounded-full border border-gray-600 border-b-indigo-400 motion-reduce:animate-none" />
+                    : displayNumber(omni ? history?.volatility ?? null : row.historicalVolatility, (value) => `${value.toFixed(2)}%`, "text-orange-400")}
+                  {history && <div className="whitespace-nowrap text-[9px] text-amber-400" title={`Omni Tape · 30 个 UTC 日界附近的标记价，${history.dailyReturns}/29 个有效日收益率；至少需要 24 个，按 √365 年化。`}>
+                    {history.volatility === null ? "样本不足" : "Mark 采样"}{delayed ? " · 延迟" : ""}
+                  </div>}
+                </td>
                 <td className="px-2.5 py-2 text-right" title={impactErrors.has(id) || detailErrors.has(id) ? "价差加载失败" : undefined}>
                   {reference ? (
                     <div className="flex flex-col items-end gap-px" title={(spreadMode === "top" ? reference.base : reference.selected) ? referenceTitle((spreadMode === "top" ? reference.base : reference.selected)!.updatedAtMs) : "参考报价不可用"}>
@@ -671,18 +712,32 @@ export default function ArbitrageMarketTable({
                     </div>
                   )}
                 </td>
-                <td className="px-2.5 py-2 text-right">{row.averageFundingRate2d === null ? <span className="text-gray-600">--</span> : <span className={`whitespace-nowrap font-mono text-xs ${rateSignClass(row.averageFundingRate2d)}`}>{annualizedLabel(row, row.averageFundingRate2d, true)}</span>}</td>
-                <td className="px-2.5 py-2 text-right">{row.averageFundingRate7d === null ? <span className="text-gray-600">--</span> : <span className={`whitespace-nowrap font-mono text-xs ${rateSignClass(row.averageFundingRate7d)}`}>{annualizedLabel(row, row.averageFundingRate7d, true)}</span>}</td>
-                <td className="px-2.5 py-2 text-right">{row.averageFundingRate30d === null ? <span className="text-gray-600">--</span> : <span className={`whitespace-nowrap font-mono text-xs ${rateSignClass(row.averageFundingRate30d)}`}>{annualizedLabel(row, row.averageFundingRate30d, true)}</span>}</td>
+                {([2, 7, 30] as const).map(days => {
+                  const value = row[`averageFundingRate${days}d`];
+                  return <td key={days} className="px-2.5 py-2 text-right">
+                    {omni ? <TapeAverageCell average={history?.averages[days]} swap={omni.contractType === "swap"} loading={row.tape?.loading} delayed={delayed} />
+                      : displayNumber(value, rate => annualizedLabel(row, rate, true), rateSignClass(value ?? 0))}
+                  </td>;
+                })}
               </tr>
               {omni && expanded && row.market.kind === "perp" && (
-                <tr id={detailId}><td colSpan={strategyOpen ? 19 : 18} className="px-3 py-3"><VariationalSnapshot data={omni} markPrice={row.market.source.markPrice} timeZone={timeZone} /></td></tr>
+                <tr id={detailId}><td colSpan={strategyOpen ? 18 : 17} className="px-3 py-3">
+                  <div className="sticky left-3 w-[min(100%,calc(100vw-5rem))] max-w-5xl space-y-3">
+                    <VariationalSnapshot data={omni} markPrice={row.market.source.markPrice} timeZone={timeZone} />
+                    <VariationalHistory symbol={row.pair} clock={quoteClock} entry={row.tape ?? {}} timeZone={timeZone} symbols={tape.symbols}
+                      comparisonSymbol={tape.comparisonSymbol} comparison={tape.comparison}
+                      onCompare={setCompare} onRetry={tape.retryHistory} />
+                  </div>
+                </td></tr>
               )}
               </Fragment>
             );
           })}
         </tbody>
       </table>
+      </div>
+      {tape.failed && <button type="button" className="px-3 py-2 text-xs text-amber-300 hover:underline" onClick={tape.retryIndex}>Omni 摘要加载失败，重试</button>}
+      {tape.remaining > 0 && <button type="button" className="px-3 py-2 text-xs text-lime-300 hover:underline" onClick={tape.more}>加载更多 Omni 历史（余 {tape.remaining}）</button>}
     </div>
   );
 }

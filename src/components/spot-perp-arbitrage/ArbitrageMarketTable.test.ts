@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { annualizedFundingValue, predictedAnnualizedValue, projectVariationalReferences, sortRows, sortRowsByImpactPrice } from "./ArbitrageMarketTable";
 import ArbitrageMarketTable from "./ArbitrageMarketTable";
+import { TapeAverageCell, type TapeRow } from "./OmniTapeReferences";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import { asPerpMarket, asSpotMarket, toTableRow, type ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 
@@ -106,6 +107,8 @@ describe("Kraken premium index provenance", () => {
     expect(html).toContain("Swap</span>");
     expect(html).toContain("查看快照");
     expect(html).toContain("参考快照");
+    expect(html).not.toContain("仅筛选 Omni 行");
+    expect(html).not.toContain("正在读取摘要");
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-controls="variational-snapshot-');
   });
@@ -186,6 +189,41 @@ describe("Kraken premium index provenance", () => {
 });
 
 describe("Arbitrage funding sort values", () => {
+  test("sorts Tape references in display units without publishing them as settled funding", () => {
+    const base = perp("Binance", 28800, 0);
+    const other = toTableRow(base, { avgFundingRate7d: 0.0001, historicalVolatility: 20 });
+    const average = { count: 20, expected: 21, rate: 0.08, shortRate: null };
+    const omni: TapeRow = {
+      ...toTableRow(asPerpMarket({ ...base.source, exchange: "Variational Omni", rawSymbol: "BTC-PERP",
+        variational: { contractType: "perpetual", currentFunding: null, nextFunding: null,
+          longOpenInterest: null, shortOpenInterest: null, quotesUpdatedAt: null, nextFundingTime: null, quotes: [] } })),
+      tape: {
+        summary: { change24h: 1.5, sampledAt: 1, category: "加密货币" },
+        history: { points: [], analyzedAt: 2, sampledAt: 1, dailyReturns: 29, volatility: 55,
+          averages: { 2: average, 7: average, 30: { ...average, rate: null } } },
+      },
+    };
+    expect(sortRows([other, omni], { field: "averageFundingRate7d", descending: true }, "top")[0]).toBe(other);
+    expect(sortRows([other, omni], { field: "averageFundingRate7d", descending: false }, "top")[0]).toBe(omni);
+    for (const field of ["change24h", "historicalVolatility"] as const) {
+      expect(sortRows([other, omni], { field, descending: true }, "top")[0]).toBe(omni);
+    }
+    expect(omni.averageFundingRate7d).toBeNull();
+    expect(omni.latestSettlementRate).toBeNull();
+    expect(omni.historicalVolatility).toBeNull();
+    const render = (swap: boolean, rate: number | null) => renderToStaticMarkup(createElement(TapeAverageCell,
+      { average: { ...average, rate, shortRate: swap ? -0.025 : null }, swap, delayed: false }));
+    expect(render(false, 0.08)).toContain("+8.00%");
+    expect(render(true, 0.08)).toContain("-2.50%");
+    expect(render(false, null)).toContain("样本不足");
+    expect(render(false, 0)).toContain("预测年化");
+    expect(render(true, 0.08)).not.toContain("60 分钟");
+    const wide = renderToStaticMarkup(createElement(TapeAverageCell,
+      { average: { ...average, wideCount: 12 }, swap: false, delayed: false }));
+    expect(wide).toContain("宽窗口估算");
+    expect(wide).toContain("12 期提前超过 15 分钟");
+  });
+
   test("uses annualized values so mixed intervals sort by the displayed metric", () => {
     const oneHour = toTableRow(perp("Binance", 3600, 0.01));
     const eightHour = toTableRow(perp("Binance", 8 * 3600, 0.02));

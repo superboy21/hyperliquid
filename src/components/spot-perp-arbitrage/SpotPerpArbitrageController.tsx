@@ -1559,7 +1559,7 @@ export default function SpotPerpArbitrageController() {
             })}
           </div>
           <MarketSourceStatus sources={marketSources} onRetry={(source) => void sourceSession.current?.retry(source)} />
-          {(selectedExchanges.size === 0 || selectedExchanges.has("Variational Omni")) && <span className="text-lime-300/80">Variational Omni 试用：仅公开快照；按合约类型标识，暂无 K线/结算历史/真实盘口</span>}
+          {(selectedExchanges.size === 0 || selectedExchanges.has("Variational Omni")) && <span className="text-lime-300/80">Variational Omni：官方快照 + Omni Tape 采样历史；预测均值非实际结算，不参与策略。</span>}
           {validSearch && searchResult.markets.length > 0 && (
             <>
               <span className="text-gray-400">{searchResult.markets.length} 个匹配市场</span>
