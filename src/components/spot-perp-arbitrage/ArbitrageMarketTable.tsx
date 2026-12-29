@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import { getVariationalReferenceQuote, getVariationalReferenceImpact } from "@/lib/adapters/variational-quotes";
+import type { VariationalSwapFunding } from "@/lib/adapters/variational-types";
 import VariationalSnapshot from "./VariationalSnapshot";
 import VariationalHistory from "./VariationalHistory";
 import { TapeAverageCell, useOmniTape, type TapeRow } from "./OmniTapeReferences";
@@ -270,6 +271,30 @@ function displayNumber(value: number | null, formatter: (value: number) => strin
   return value === null
     ? <span className="text-gray-600">--</span>
     : <span className={`whitespace-nowrap font-mono text-xs ${className}`}>{formatter(value)}</span>;
+}
+
+function SwapFundingCell({ funding }: { funding: VariationalSwapFunding | null }) {
+  if (!funding) return <span className="text-gray-600">--</span>;
+
+  function side(label: "多" | "空", annual: number | null, interval: number | null) {
+    const single = interval === null ? "--" : formatSignedPercent(interval * 100, 6);
+    // Omni uses the same sign convention for both rates: positive means longs pay, shorts receive.
+    const rate = interval ?? annual;
+    const flow = rate === null ? "未公布" : rate === 0 ? "无收付"
+      : (rate > 0) === (label === "多") ? "支付" : "收取";
+    return (
+      <span title={`${label}头年化 · 单次 ${single}（${flow}）`}>
+        {label} {displayNumber(annual, value => formatSignedPercent(value * 100, 4), rateSignClass(annual ?? 0))}
+      </span>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-px whitespace-nowrap text-[10px] text-gray-400">
+      {side("多", funding.annualizedLongRate, funding.intervalLongRate)}
+      {side("空", funding.annualizedShortRate, funding.intervalShortRate)}
+    </div>
+  );
 }
 
 function SortHeaderButton({
@@ -649,7 +674,9 @@ export default function ArbitrageMarketTable({
                   )}
                 </td>
                 <td className="px-2.5 py-2 text-right">
-                  {omni?.contractType === "swap" || row.predictedFundingRate === null ? (
+                  {omni?.contractType === "swap" ? (
+                    <SwapFundingCell funding={omni.nextFunding} />
+                  ) : row.predictedFundingRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
                     <div className="flex flex-col items-end gap-px">
@@ -703,7 +730,9 @@ export default function ArbitrageMarketTable({
                 </td>
                 <td className="px-2.5 py-2 text-right"><span className="whitespace-nowrap font-mono text-xs text-gray-300">{omni?.contractType === "swap" ? "每交易日" : fundingIntervalLabel(row)}</span></td>
                 <td className="px-2.5 py-2 text-right">
-                  {omni || row.latestSettlementRate === null ? (
+                  {omni?.contractType === "swap" ? (
+                    <SwapFundingCell funding={omni.lastFunding} />
+                  ) : omni || row.latestSettlementRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
                     <div className="flex flex-col items-end gap-px">

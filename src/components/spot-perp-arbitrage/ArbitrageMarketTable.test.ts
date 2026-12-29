@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { annualizedFundingValue, predictedAnnualizedValue, projectVariationalReferences, sortRows, sortRowsByImpactPrice } from "./ArbitrageMarketTable";
 import ArbitrageMarketTable from "./ArbitrageMarketTable";
 import { TapeAverageCell, type TapeRow } from "./OmniTapeReferences";
+import { mapVariationalRates } from "@/lib/adapters/variational";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import { asPerpMarket, asSpotMarket, toTableRow, type ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 
@@ -129,6 +130,40 @@ describe("Kraken premium index provenance", () => {
     const swapHtml = renderPremium({ ...swapRow, predictedFundingRate: 0.0001, latestSettlementRate: 0.123456 });
     expect(swapHtml).not.toContain("+0.0100%");
     expect(swapHtml).not.toContain("+12.3456%");
+  });
+
+  function swapFundingCells(funding: { next: unknown; last: unknown }) {
+    const [source] = mapVariationalRates({ listings: [{ ticker: "USOIL-SWAP", contract_type: "swap", funding }] });
+    const html = renderPremium(toTableRow(asPerpMarket(source)));
+    const headers = html.match(/<th\b.*?<\/th>/g)!;
+    const cells = html.match(/<td\b.*?<\/td>/g)!;
+    const column = (name: string) => cells[headers.findIndex(header => header.includes(name))];
+    return { predicted: column("预测费率"), settled: column("最新结算费率") };
+  }
+
+  test("shows official swap annual rates in the correct columns with per-side payment directions", () => {
+    const { predicted, settled } = swapFundingCells({
+      next: { annualized_long_rate: "-0.1057", annualized_short_rate: "-0.1057",
+        interval_long_rate: "-0.0002935", interval_short_rate: "-0.0002935" },
+      last: { annualized_long_rate: "0.05974", annualized_short_rate: "0.02781",
+        interval_long_rate: "0.0001659", interval_short_rate: "0.00007725" },
+    });
+    expect(predicted.replace(/<[^>]+>/g, "")).toBe("多 -10.5700%空 -10.5700%");
+    expect(predicted).toContain("多头年化 · 单次 -0.029350%（收取）");
+    expect(predicted).toContain("空头年化 · 单次 -0.029350%（支付）");
+    expect(settled.replace(/<[^>]+>/g, "")).toBe("多 +5.9740%空 +2.7810%");
+    expect(settled).toContain("多头年化 · 单次 +0.016590%（支付）");
+    expect(settled).toContain("空头年化 · 单次 +0.007725%（收取）");
+  });
+
+  test("keeps zero rates distinct from missing sides and unpublished swap payments", () => {
+    const zeroLong = { annualized_long_rate: "0", interval_long_rate: "0" };
+    const { predicted, settled } = swapFundingCells({ next: null, last: zeroLong });
+    expect(predicted.replace(/<[^>]+>/g, "")).toBe("--");
+    expect(settled.replace(/<[^>]+>/g, "")).toBe("多 +0.0000%空 --");
+    expect(settled).toContain("单次 +0.000000%（无收付）");
+    expect(settled).toContain("单次 --（未公布）");
+    expect(swapFundingCells({ next: zeroLong, last: null }).settled.replace(/<[^>]+>/g, "")).toBe("--");
   });
 
   test("Omni perp uses the official next annualized rate instead of reannualizing a rounded interval", () => {
