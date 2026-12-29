@@ -16,7 +16,7 @@ describe("exchange rules catalog", () => {
     const names = venues.map(({ name }) => name.toLowerCase());
     expect(new Set(names).size).toBe(names.length);
     expect(names.some((name) => /htx|mexc/.test(name))).toBe(false);
-    for (const name of ["binance", "okx", "gate", "bybit", "bitget", "kraken", "hyperliquid", "aster", "lighter"]) {
+    for (const name of ["binance", "okx", "gate", "bybit", "bitget", "kraken", "hyperliquid", "aster", "lighter", "variational omni"]) {
       expect(names.some((value) => value.includes(name))).toBe(true);
     }
     for (const venue of venues) {
@@ -92,16 +92,38 @@ describe("exchange rules catalog", () => {
   });
 
   test("links multi-currency collateral rules for every venue", () => {
-    expect(venues).toHaveLength(9);
+    expect(venues).toHaveLength(10);
     for (const venue of venues) {
       expect(venue.collateral).toBeTruthy();
       expect(new URL(venue.collateralSource ?? "").protocol).toBe("https:");
     }
   });
 
+  test("Omni shares RFQ trading fees, not funding or margin rules, across Perp and Swap", () => {
+    const name = "Variational Omni";
+    const omni = dex.find((venue) => venue.name === name)!;
+    expect(omni.kind).toContain("RFQ");
+    expect(omni.collateral).toMatch(/USDC.*Perp.*全仓或逐仓.*Swap.*仅支持逐仓/);
+    const groups = groupFeeProducts(omni.products);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].products.map((product) => product.name)).toEqual(["永续合约（Perp）", "掉期（Swap）"]);
+    expect(groups[0].products[0].notes).toContain("合约周期");
+    expect(groups[0].products[1].notes).toContain("多空费率分别公布");
+    const rows = buildFeeComparison(venues).filter((row) => row.venue === name);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].product).toMatch(/Perp.*Swap/);
+    expect(rows[0].base).toMatchObject({ maker: "0%", taker: "0%" });
+    expect(rows[0].asset).toBe(rows[0].base);
+    expect(rows[0].note).toMatch(/OLP.*点差.*资金费/);
+    const dividend = dividends.find((row) => row.name === name)!;
+    expect(dividend.us).toContain("特别资金费");
+    expect(dividend.api).toContain("不能据此核实历史分红");
+    expect(interestRules.find((row) => row.venue === name)).toMatchObject({ usdt: "不适用（USDC 结算）", usdc: "未核实" });
+  });
+
   test("distinguishes USDT and USDC loss allowances from wallet deficits and unknown limits", () => {
     expect(new Set(interestRules.map(({ venue }) => venue))).toEqual(
-      new Set(["OKX", "Binance", "Bitget", "Hyperliquid", "Kraken", "Lighter"]),
+      new Set(["OKX", "Binance", "Bitget", "Hyperliquid", "Kraken", "Lighter", "Variational Omni"]),
     );
     for (const row of interestRules) {
       expect(new URL(row.source).protocol).toBe("https:");
@@ -130,7 +152,7 @@ describe("exchange rules catalog", () => {
   });
 
   test("keeps tradeXYZ, Lighter and Binance dividend treatment distinct", () => {
-    expect(dividends).toHaveLength(9);
+    expect(dividends).toHaveLength(venues.length);
     expect(dividends.some(({ name }) => /HTX|MEXC/i.test(name))).toBe(false);
     const lighter = dividends.find(({ name }) => name === "Lighter")!;
     expect([lighter.us, lighter.kr, lighter.strc, lighter.hk]).toEqual(Array(4).fill("不单独结算"));

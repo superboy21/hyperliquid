@@ -115,6 +115,12 @@ const comparison: VenueComparison[] = [
       { product: "订单簿永续 · RWA / USD1 RWA", note: "官方列为 Group B 的合约不按此表。" },
     ],
   },
+  {
+    venue: "Variational Omni",
+    unchanged: "两档均免交易手续费。用户是 RFQ 询价方，只有 OLP 做市；买卖点差和持仓资金费另计。",
+    upgraded: "",
+    products: [{ product: "永续合约（Perp）" }, { product: "掉期（Swap）" }],
+  },
 ];
 
 export function buildFeeComparison(venues: readonly Venue[]): FeeComparisonRow[] {

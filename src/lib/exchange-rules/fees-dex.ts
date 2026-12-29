@@ -4,6 +4,10 @@ const hlSource = 'https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees';
 const xyzSource = 'https://docs.trade.xyz/perpetuals/mechanics/fees/';
 const lighterSource = 'https://docs.lighter.xyz/trading/trading-fees';
 const asterSource = 'https://docs.asterdex.com/program-and-rewards/vip-program';
+const omniTiers = [{
+  tier: '统一费率', threshold: '所有用户', maker: '0%', taker: '0%',
+  notes: '用户向唯一做市商 OLP 询价（RFQ），报价含买卖点差。充提每笔 $0.10；强平时多仓按买价下调 0.5%，空仓按卖价上调 0.5%。',
+}];
 
 const hlThresholds = ['基准', '> $5M', '> $25M', '> $100M', '> $500M', '> $2B', '> $7B'];
 const hlStakes = ['无质押', 'Wood >10 HYPE', 'Bronze >100 HYPE', 'Silver >1,000 HYPE', 'Gold >10,000 HYPE', 'Platinum >100,000 HYPE', 'Diamond >500,000 HYPE'];
@@ -109,6 +113,23 @@ export const dex: Venue[] = [
       { name: '订单簿永续 · RWA / USD1 RWA', source: 'https://docs.asterdex.com/trading/perpetuals/fees-and-specs/fees', tiers: asterTiers(Array(6).fill('0%'), Array(6).fill('0.0125%')), notes: '2026-09-07起所有VIP等级固定 taker 1.25 bps；RWA maker成交量10倍计入VIP。官方费用页将 SKHYNIXUSDT 列入 Group B，不应根据标的推定适用RWA费率；以交易界面为准。' },
       { name: '现货', source: 'https://docs.asterdex.com/trading/spot/spot-fee-structure', tiers: asterTiers(asterSpotMaker, asterSpotTaker), notes: '启用 ASTER 支付现货手续费可再享5%折扣；以交易对实际费率为准。' },
       { name: '1001x 永续', source: 'https://docs.asterdex.com/trading/1001x/fees-and-slippage', tiers: [{ tier: '普通杠杆 · 非500×、750×或1001×', threshold: '非500×、750×或1001×', maker: '不适用', taker: '开仓及平仓各0.08%' }, { tier: '高杠杆 · 500×、750×、1001×', threshold: '500×、750×、1001×', maker: '不适用', taker: '开仓0%；平仓动态，最低0.03%' }], notes: '链上流动性产品，非订单簿 maker/taker 费率；动态平仓费基于盈亏，具体市场及条款以官方为准。' },
+    ],
+  },
+  {
+    name: 'Variational Omni',
+    kind: '双边询价（RFQ）',
+    assetRequirements: [{ tier: '统一费率', assetThreshold: '免交易手续费无需达到特定 USDC 资产门槛，开仓仍须满足保证金要求。' }],
+    collateral: 'Perp 和 Swap 均以 USDC 作为保证金和结算资产。Perp 视市场支持全仓或逐仓；全仓共用 USDC 余额，逐仓单独分配。Swap 目前仅支持逐仓。',
+    collateralSource: 'https://docs.variational.io/omni/trading/swaps',
+    products: [
+      {
+        name: '永续合约（Perp）', source: 'https://docs.variational.io/omni/trading/fees', tiers: omniTiers,
+        notes: '资金费按合约周期另行收付，周期可在 1 至 8 小时之间调整。',
+      },
+      {
+        name: '掉期（Swap）', source: 'https://docs.variational.io/omni/trading/swaps', tiers: omniTiers,
+        notes: '持仓跨过交易日收盘时按市场融资成本收付资金费。多空费率分别公布，可能不对称，周末或假期费用可合并计入一次支付。',
+      },
     ],
   },
 ];

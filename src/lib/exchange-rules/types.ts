@@ -20,6 +20,7 @@ export type AssetRequirement = {
 
 export type Venue = {
   name: string;
+  kind?: string;
   products: Product[];
   assetRequirements?: AssetRequirement[];
   collateral?: string;

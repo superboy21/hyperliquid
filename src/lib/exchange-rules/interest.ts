@@ -69,4 +69,12 @@ export const interestRules = [
     note: "官方未公布浮亏或负 USDC 计息及免息额度，负余额是否计息尚未确认。全仓未实现盈亏合并计入 TAV/TALT，影响保证金与强平；逐仓使用独立 Allocated Margin。资金费按小时结算，公式中的利率项不是借贷利息。",
     source: "https://docs.lighter.xyz/trading/multi-asset-margin",
   },
+  {
+    venue: "Variational Omni",
+    mode: "USDC 全仓 / 逐仓",
+    usdt: "不适用（USDC 结算）",
+    usdc: "未核实",
+    note: "全仓浮亏会减少可用保证金；逐仓按分配给该仓位的 USDC 单独计算。官方保证金说明未明确浮亏是否触发借款计息，也未列出免息额度。合约资金费不等于浮亏借款利息。",
+    source: "https://docs.variational.io/omni/trading/margin",
+  },
 ];

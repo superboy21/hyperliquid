@@ -17,10 +17,10 @@ export const metadata: Metadata = {
 
 const groups = [
   { id: "cex", label: "中心化交易所", kind: "中心化交易所", venues: [...cexA, ...cexB] },
-  { id: "dex", label: "永续 DEX", kind: "永续 DEX", venues: dex },
+  { id: "dex", label: "永续 DEX 与 RFQ 协议", kind: "永续 DEX", venues: dex },
 ];
 
-const collateralRows = groups.flatMap((group) => group.venues.map((venue) => ({ venue, kind: group.kind })));
+const collateralRows = groups.flatMap((group) => group.venues.map((venue) => ({ venue, kind: venue.kind ?? group.kind })));
 
 function Source({ href }: { href: string }) {
   if (!href) return <span className="text-gray-500">来源待补充</span>;
@@ -125,13 +125,13 @@ export default function ExchangeRulesPage() {
           <h1 className="max-w-3xl text-3xl font-bold tracking-tight text-white sm:text-5xl">手续费与特殊规则</h1>
           <p className="mt-5 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">集中查阅交易所产品费率、VIP 资产门槛、特殊交易对优惠、多币种保证金、分红处理及浮亏与免息额度。</p>
           <div className="mt-7 flex flex-wrap gap-2 text-xs">
-            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">最近更新 · 2026-12-19</span>
+            <span className="rounded-full border border-blue-400/20 bg-blue-400/10 px-3 py-1.5 text-blue-200">最近更新 · 2026-12-29</span>
             <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-gray-300">非实时数据 · 请以交易所最新规则为准</span>
           </div>
         </div>
 
         <nav aria-label="页面目录" className="my-8 flex flex-wrap gap-2">
-          {[["#comparison", "基础与 10 万美元对比"], ["#cex", "中心化交易所"], ["#dex", "永续 DEX"], ["#collateral", "多币种保证金"], ["#dividends", "分红处理"], ["#interest", "浮亏与免息额度"]].map(([href, label], index) => (
+          {[["#comparison", "基础与 10 万美元对比"], ...groups.map(({ id, label }) => [`#${id}`, label]), ["#collateral", "多币种保证金"], ["#dividends", "分红处理"], ["#interest", "浮亏与免息额度"]].map(([href, label], index) => (
             <a key={href} href={href} className="rounded-lg border border-white/10 bg-white/[0.03] px-4 py-2.5 text-sm text-gray-300 transition-colors hover:border-blue-400/40 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-300"><span className="mr-2 font-mono text-xs text-blue-400">0{index + 1}</span>{label}</a>
           ))}
         </nav>
@@ -176,7 +176,7 @@ export default function ExchangeRulesPage() {
         <section id="collateral" className="mb-16 scroll-mt-6">
           <p className="mb-2 font-mono text-xs tracking-widest text-blue-400">04 / COLLATERAL</p>
           <h2 className="text-2xl font-semibold text-white">交易所多币种保证金支持资产</h2>
-          <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">中心化交易所与永续 DEX 的多币种保证金 / 抵押资产支持情况及限制以官方说明为准；折扣率（haircut / 抵押率）会动态调整，未提供不等于不支持。</p>
+          <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">各平台的多币种保证金 / 抵押资产支持情况及限制以官方说明为准；折扣率（haircut / 抵押率）会动态调整，未提供不等于不支持。</p>
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
             <table className="w-full min-w-[760px] text-left text-sm">
               <caption className="sr-only">交易所多币种保证金支持资产</caption>
@@ -191,6 +191,10 @@ export default function ExchangeRulesPage() {
           <h2 className="text-2xl font-semibold text-white">分红处理</h2>
           <p className="mb-5 mt-2 max-w-4xl text-sm leading-6 text-gray-400">不同市场及产品的分红处理可能不同，请结合来源核实。适用分红结算时空头付、多头收；公开历史未见分红不代表账户未结算。表中的 API 指公开历史资金费率接口，并非常规或预测资金费率，也不是账户资金流水。Binance Special 已在项目中计入，请勿重复计算。</p>
           <p className="mb-5 max-w-4xl text-sm leading-6 text-gray-400">Bitget／OKX 分红规则核对至 2026-12-18。Bitget 新规自 12 月 12 日 20:00（UTC+8）起适用于其后结算的事件；旧规则与新规冲突处已被替代。美股通常在除息前一个交易日盘后结束时结算，实际以结算队列为准；估算金额结算后一般不补差。OKX 小额现金分红调整自 12 月 7 日（UTC）起适用；指数和杠杆 ETF 永续不做现金分红公司行动调整。STRC 的<a className="text-blue-300 underline" href="https://www.okx.com/en-us/help/okx-to-list-perpetual-futures-for-strc-equity" target="_blank" rel="noopener noreferrer">旧上币公告</a>与新规适用范围的关系尚待确认。</p>
+          <p className="mb-5 max-w-4xl text-sm leading-6 text-gray-400">
+            Variational Omni 的 Perp 分红日期有两种官方说法：产品文档写除息前一自然日，<a className="text-blue-300 underline" href="https://help.variational.io/en/articles/16038446-dividends-as-funding-payments" target="_blank" rel="noopener noreferrer">帮助中心</a>写前一交易日。遇周末或节假日，请核对平台通知。
+            <a className="text-blue-300 underline" href="https://docs.variational.io/omni/trading/swaps#dividends" target="_blank" rel="noopener noreferrer">适用分红的 Swap</a> 在除息日前一个工作日（按周一至周五计算）收盘时调整，多头收、空头付，可能预扣税款。
+          </p>
           <div className="overflow-x-auto rounded-2xl border border-white/10 bg-gray-900/80">
             <table className="w-full min-w-[900px] text-left text-sm">
               <caption className="sr-only">各交易所分红处理规则</caption>

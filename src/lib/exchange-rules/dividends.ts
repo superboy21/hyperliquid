@@ -90,4 +90,13 @@ export const dividends: DividendRule[] = [
     api: "SKHY 公开历史未见分红；账户流水另有现金股息资金费类型。",
     source: "https://support.kraken.com/articles/corporate-actions-xstocks-perpetual-futures-faq",
   },
+  {
+    name: "Variational Omni",
+    us: "股票及 ETF 永续通过特别资金费调整分红，通常空头付、多头收；美东 20:00 常规资金费之后执行。",
+    kr: "韩股具体规则未核实",
+    strc: "已列出 STRC-PERP，分红收付未核实",
+    hk: "港股具体规则未核实",
+    api: "公开 stats 只提供市场快照，不能据此核实历史分红。实际收付请查账户流水。",
+    source: "https://docs.variational.io/omni/trading/tradfi-perpetuals#dividend-funding",
+  },
 ];
