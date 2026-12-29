@@ -9,6 +9,18 @@ export interface VariationalReferenceQuote {
   updatedAtMs: number;
 }
 
+/** Same-size snapshot values; live references must also pass the freshness check. */
+export function getVariationalQuoteMetrics(quote: VariationalQuote | undefined) {
+  const bidPrice = quote?.bid, askPrice = quote?.ask;
+  if (typeof bidPrice !== "number" || typeof askPrice !== "number" ||
+      !Number.isFinite(bidPrice) || !Number.isFinite(askPrice) ||
+      bidPrice <= 0 || askPrice <= 0 || bidPrice > askPrice) return null;
+  const mid = bidPrice / 2 + askPrice / 2;
+  const spread = (askPrice - bidPrice) / mid * 100;
+  if (!Number.isFinite(mid) || mid <= 0 || !Number.isFinite(spread)) return null;
+  return { bidPrice, askPrice, mid, spread };
+}
+
 /** Display-only RFQ reference, not an executable order book or BBO. */
 export function getVariationalReferenceQuote(
   data: VariationalMarketData | undefined,
@@ -19,15 +31,8 @@ export function getVariationalReferenceQuote(
   if (typeof updatedAtMs !== "number" || !Number.isFinite(updatedAtMs) || updatedAtMs <= 0 ||
       !Number.isFinite(now) || now - updatedAtMs > 600_000 || updatedAtMs - now > 5_000 ||
       !Array.isArray(data?.quotes)) return null;
-  const quote = data.quotes.find((entry) => entry?.size === size);
-  const bidPrice = quote?.bid, askPrice = quote?.ask;
-  if (typeof bidPrice !== "number" || typeof askPrice !== "number" ||
-      !Number.isFinite(bidPrice) || !Number.isFinite(askPrice) ||
-      bidPrice <= 0 || askPrice <= 0 || bidPrice > askPrice) return null;
-  const mid = bidPrice / 2 + askPrice / 2;
-  const spread = (askPrice - bidPrice) / mid * 100;
-  if (!Number.isFinite(mid) || mid <= 0 || !Number.isFinite(spread)) return null;
-  return { bidPrice, askPrice, mid, spread, updatedAtMs };
+  const metrics = getVariationalQuoteMetrics(data.quotes.find((entry) => entry?.size === size));
+  return metrics ? { ...metrics, updatedAtMs } : null;
 }
 
 /** Exact supported RFQ notionals only; no interpolation or executable-depth claim. */

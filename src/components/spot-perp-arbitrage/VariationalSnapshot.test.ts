@@ -7,7 +7,37 @@ import type { VariationalMarketData } from "@/lib/adapters/variational-types";
 const common = { nextFundingTime: null, quotesUpdatedAt: null, longOpenInterest: null, shortOpenInterest: null,
   quotes: [{ size: "base" as const, bid: 0, ask: null }] };
 
+function quoteRows(data: VariationalMarketData) {
+  const html = renderToStaticMarkup(createElement(VariationalSnapshot, { data, markPrice: 300, timeZone: "UTC" }));
+  return html.match(/<tr\b.*?<\/tr>/g)?.map(row =>
+    Array.from(row.matchAll(/<t[hd]\b[^>]*>([^<]*)<\/t[hd]>/g), cell => cell[1]));
+}
+
 describe("Variational snapshot", () => {
+  test("shows the full spread relative to each size's own midpoint, including zero", () => {
+    const data: VariationalMarketData = { ...common, contractType: "perpetual", currentFunding: null, nextFunding: null,
+      quotes: [
+        { size: "base", bid: 100, ask: 100 },
+        { size: "size_1k", bid: 199.99, ask: 200.01 },
+        { size: "size_100k", bid: 99, ask: 101 },
+        { size: "size_1m", bid: 98, ask: 104 },
+      ] };
+    expect(quoteRows(data)).toEqual([
+      ["规模", "Bid", "Ask", "点差 (%)"],
+      ["最小规模", "100.0000", "100.0000", "0.0000%"],
+      ["$1k", "199.9900", "200.0100", "0.0100%"],
+      ["$100k", "99.0000", "101.0000", "2.0000%"],
+      ["$1m", "98.0000", "104.0000", "5.9406%"],
+    ]);
+  });
+  test("keeps available snapshot prices but omits spreads for incomplete or crossed quotes", () => {
+    const data: VariationalMarketData = { ...common, contractType: "swap", lastFunding: null, nextFunding: null,
+      quotes: [{ size: "size_1k", bid: 99, ask: null }, { size: "size_1m", bid: 101, ask: 100 }] };
+    expect(quoteRows(data)?.slice(1)).toEqual([
+      ["$1k", "99.0000", "--", "--"],
+      ["$1m", "101.0000", "100.0000", "--"],
+    ]);
+  });
   test("shows official swap sides, zero, and reference quote caveats", () => {
     const data: VariationalMarketData = { ...common, contractType: "swap",
       lastFunding: { annualizedLongRate: 0.2, annualizedShortRate: -0.1, intervalLongRate: 0, intervalShortRate: null },

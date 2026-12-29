@@ -2,6 +2,7 @@
 
 import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import { formatPrice, formatVolume } from "@/lib/types";
+import { getVariationalQuoteMetrics } from "@/lib/adapters/variational-quotes";
 import type { VariationalMarketData } from "@/lib/adapters/variational-types";
 
 const rate = (value: number | null | undefined) =>
@@ -44,9 +45,33 @@ export default function VariationalSnapshot({ data, markPrice, timeZone }: {
       )}
       <div>
         <p className="mb-1 text-gray-400">参考报价 · 更新于 {time(data.quotesUpdatedAt, timeZone)}</p>
-        <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono">
-          {data.quotes.length ? data.quotes.map((quote) => <span key={quote.size}>{sizes[quote.size]}: bid {price(quote.bid)} / ask {price(quote.ask)}</span>) : <span className="text-gray-500">暂未发布/无数据</span>}
-        </div>
+        {data.quotes.length ? (
+          <div className="overflow-x-auto">
+            <table aria-label="分规模参考报价" className="w-full whitespace-nowrap text-right">
+              <thead className="text-gray-400">
+                <tr>
+                  <th scope="col" className="text-left font-normal">规模</th>
+                  <th scope="col" className="pl-3 font-normal">Bid</th>
+                  <th scope="col" className="pl-3 font-normal">Ask</th>
+                  <th scope="col" className="pl-3 font-normal" title="（Ask − Bid）÷ 同档买卖中间价 × 100%">点差 (%)</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono">
+                {data.quotes.map((quote) => {
+                  const metrics = getVariationalQuoteMetrics(quote);
+                  return (
+                    <tr key={quote.size} className="border-t border-gray-800">
+                      <th scope="row" className="py-1 text-left font-normal">{sizes[quote.size]}</th>
+                      <td className="pl-3">{price(quote.bid)}</td>
+                      <td className="pl-3">{price(quote.ask)}</td>
+                      <td className="pl-3 text-white">{metrics ? `${metrics.spread.toFixed(4)}%` : "--"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <span className="text-gray-500">暂未发布/无数据</span>}
         <p className="mt-1 text-amber-300">缓存可能长达 600 秒；参考 RFQ 报价不可直接成交，不代表真实盘口或深度。</p>
       </div>
     </div>
