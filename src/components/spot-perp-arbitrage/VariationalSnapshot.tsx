@@ -4,6 +4,7 @@ import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import { formatPrice, formatVolume } from "@/lib/types";
 import { getVariationalQuoteMetrics } from "@/lib/adapters/variational-quotes";
 import type { VariationalMarketData } from "@/lib/adapters/variational-types";
+import { getSwapSchedule, swapPaymentLabel } from "@/lib/adapters/variational-swap-calendar";
 
 const rate = (value: number | null | undefined) =>
   typeof value === "number" && Number.isFinite(value) ? `${value >= 0 ? "+" : ""}${(value * 100).toFixed(4)}%` : "--";
@@ -18,10 +19,25 @@ const sizes: Record<VariationalMarketData["quotes"][number]["size"], string> = {
   base: "最小规模", size_1k: "$1k", size_100k: "$100k", size_1m: "$1m",
 };
 
-export default function VariationalSnapshot({ data, markPrice, timeZone }: {
+export function SwapCalendarLabel({ symbol, paymentTime, typicalWhenMissing = false }: {
+  symbol?: string;
+  paymentTime?: number | null;
+  typicalWhenMissing?: boolean;
+}) {
+  if (!symbol) return null;
+  const label = swapPaymentLabel(symbol, paymentTime);
+  const schedule = getSwapSchedule(symbol);
+  const hint = paymentTime == null && typicalWhenMissing && schedule ? `通常${schedule} 3 天` : null;
+  if (!label && !hint) return null;
+  return <span className="whitespace-nowrap text-[9px] text-amber-400" title={`${typicalWhenMissing && paymentTime != null ? "上次支付时间为 Omni Tape 估计，并非官方时间；" : ""}按美东时间（ET）的通常支付日历估算，并非实际结算天数；节假日可能不同。`}>{label ?? hint}</span>;
+}
+
+export default function VariationalSnapshot({ data, markPrice, timeZone, symbol, lastSwapPaymentTime }: {
   data: VariationalMarketData;
   markPrice: number | null;
   timeZone: ChartTimeZone;
+  symbol?: string;
+  lastSwapPaymentTime?: number | null;
 }) {
   return (
     <div className="max-w-3xl space-y-3 whitespace-normal rounded-lg border border-lime-800/60 bg-gray-900 p-3 text-xs text-gray-300">
@@ -38,8 +54,8 @@ export default function VariationalSnapshot({ data, markPrice, timeZone }: {
         </div>
       ) : (
         <div className="space-y-1">
-          {data.lastFunding ? <p>上次 Long：年化 {rate(data.lastFunding.annualizedLongRate)} / 单次 {rate(data.lastFunding.intervalLongRate)}；Short：年化 {rate(data.lastFunding.annualizedShortRate)} / 单次 {rate(data.lastFunding.intervalShortRate)}</p> : <p>上次费率：暂未发布/无数据</p>}
-          {data.nextFunding ? <p>下次 Long：年化 {rate(data.nextFunding.annualizedLongRate)} / 单次 {rate(data.nextFunding.intervalLongRate)}；Short：年化 {rate(data.nextFunding.annualizedShortRate)} / 单次 {rate(data.nextFunding.intervalShortRate)}</p> : <p>下次费率：暂未发布/无数据</p>}
+          {data.lastFunding ? <p>上次 Long：年化 {rate(data.lastFunding.annualizedLongRate)} / 单次 {rate(data.lastFunding.intervalLongRate)}；Short：年化 {rate(data.lastFunding.annualizedShortRate)} / 单次 {rate(data.lastFunding.intervalShortRate)}{" "}<SwapCalendarLabel symbol={symbol} paymentTime={lastSwapPaymentTime} typicalWhenMissing /></p> : <p>上次费率：暂未发布/无数据</p>}
+          {data.nextFunding ? <p>下次 Long：年化 {rate(data.nextFunding.annualizedLongRate)} / 单次 {rate(data.nextFunding.intervalLongRate)}；Short：年化 {rate(data.nextFunding.annualizedShortRate)} / 单次 {rate(data.nextFunding.intervalShortRate)}{" "}<SwapCalendarLabel symbol={symbol} paymentTime={data.nextFundingTime} /></p> : <p>下次费率：暂未发布/无数据</p>}
           <p className="text-gray-400">正值表示 Long 支付、Short 收取。每交易日一次；周末可能涵盖多日。年化值为官方数据。</p>
         </div>
       )}

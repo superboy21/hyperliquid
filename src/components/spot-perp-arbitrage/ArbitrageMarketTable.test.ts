@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { annualizedFundingValue, predictedAnnualizedValue, projectVariationalReferences, sortRows, sortRowsByImpactPrice } from "./ArbitrageMarketTable";
+import { annualizedFundingValue, predictedAnnualizedValue, projectVariationalReferences, sortRows, sortRowsByImpactPrice, usableLastSwapPaymentTime } from "./ArbitrageMarketTable";
 import ArbitrageMarketTable from "./ArbitrageMarketTable";
 import { TapeAverageCell, type TapeRow } from "./OmniTapeReferences";
 import { mapVariationalRates } from "@/lib/adapters/variational";
+import { getSwapSchedule } from "@/lib/adapters/variational-swap-calendar";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
 import { asPerpMarket, asSpotMarket, toTableRow, type ArbitrageTableRow } from "@/lib/spot-perp-arbitrage";
 
@@ -151,7 +152,7 @@ describe("Kraken premium index provenance", () => {
     expect(predicted.replace(/<[^>]+>/g, "")).toBe("多 -10.5700%空 -10.5700%");
     expect(predicted).toContain("多头年化 · 单次 -0.029350%（收取）");
     expect(predicted).toContain("空头年化 · 单次 -0.029350%（支付）");
-    expect(settled.replace(/<[^>]+>/g, "")).toBe("多 +5.9740%空 +2.7810%");
+    expect(settled.replace(/<[^>]+>/g, "")).toContain("多 +5.9740%空 +2.7810%");
     expect(settled).toContain("多头年化 · 单次 +0.016590%（支付）");
     expect(settled).toContain("空头年化 · 单次 +0.007725%（收取）");
   });
@@ -160,10 +161,40 @@ describe("Kraken premium index provenance", () => {
     const zeroLong = { annualized_long_rate: "0", interval_long_rate: "0" };
     const { predicted, settled } = swapFundingCells({ next: null, last: zeroLong });
     expect(predicted.replace(/<[^>]+>/g, "")).toBe("--");
-    expect(settled.replace(/<[^>]+>/g, "")).toBe("多 +0.0000%空 --");
+    expect(settled.replace(/<[^>]+>/g, "")).toContain("多 +0.0000%空 --");
     expect(settled).toContain("单次 +0.000000%（无收付）");
     expect(settled).toContain("单次 --（未公布）");
     expect(swapFundingCells({ next: zeroLong, last: null }).settled.replace(/<[^>]+>/g, "")).toBe("--");
+  });
+
+  test("labels a known swap's next triple day, without claiming the unknown last payment was triple", () => {
+    const schedule = getSwapSchedule("USOIL-SWAP");
+    expect(schedule).not.toBeNull();
+    const nextFundingTime = Date.parse(schedule === "周三" ? "2026-12-16T22:00:00Z" : "2026-12-18T22:00:00Z");
+    const funding = { annualizedLongRate: -0.1, annualizedShortRate: 0.2, intervalLongRate: -0.001, intervalShortRate: 0.002 };
+    const base = perp("Binance", 3600, 0);
+    const row = toTableRow(asPerpMarket({ ...base.source, exchange: "Variational Omni", rawSymbol: "USOIL-SWAP", displaySymbol: "USOIL-SWAP",
+      variational: { contractType: "swap", nextFundingTime, quotesUpdatedAt: null, quotes: [], longOpenInterest: null, shortOpenInterest: null, lastFunding: funding, nextFunding: funding } }));
+    const html = renderPremium(row);
+    const headers = html.match(/<th\b.*?<\/th>/g)!;
+    const cells = html.match(/<td\b.*?<\/td>/g)!;
+    const predicted = cells[headers.findIndex(header => header.includes("预测费率"))];
+    const last = cells[headers.findIndex(header => header.includes("最新结算费率"))];
+    expect(predicted).toContain("预计 3 天");
+    expect(predicted).toContain("节假日可能不同");
+    expect(predicted).toContain("多头年化 · 单次 -0.100000%（收取）");
+    expect(predicted).toContain("空头年化 · 单次 +0.200000%（收取）");
+    expect(last).toContain(`通常${schedule} 3 天`);
+    expect(last).not.toContain("预计 3 天");
+  });
+
+  test("only uses a timely Tape last payment before the official next time", () => {
+    expect(usableLastSwapPaymentTime(100, 200, false)).toBe(100);
+    expect(usableLastSwapPaymentTime(100, null, false)).toBe(100);
+    expect(usableLastSwapPaymentTime(100, 200, true)).toBeUndefined();
+    expect(usableLastSwapPaymentTime(200, 200, false)).toBeUndefined();
+    expect(usableLastSwapPaymentTime(300, 200, false)).toBeUndefined();
+    expect(usableLastSwapPaymentTime(undefined, 200, false)).toBeUndefined();
   });
 
   test("Omni perp uses the official next annualized rate instead of reannualizing a rounded interval", () => {
@@ -253,6 +284,20 @@ describe("Arbitrage funding sort values", () => {
     expect(render(false, null)).toContain("样本不足");
     expect(render(false, 0)).toContain("预测年化");
     expect(render(true, 0.08)).not.toContain("60 分钟");
+    const swapDays = renderToStaticMarkup(createElement(TapeAverageCell,
+      { average: { count: 2, expected: 2, rate: 0.08, shortRate: -0.025 }, swap: true, delayed: false }));
+    expect(swapDays).toContain("2/2 天");
+    expect(swapDays).toContain("包含周末");
+    expect(swapDays).toContain("疑似节假日不补算");
+    expect(swapDays).not.toContain("至少需两期");
+    const uncertain = renderToStaticMarkup(createElement(TapeAverageCell,
+      { average: { count: 1, expected: 2, rate: null, shortRate: null, calendarUncertain: true }, swap: true, delayed: false }));
+    expect(uncertain).toContain("日历待核");
+    const partial = renderToStaticMarkup(createElement(TapeAverageCell,
+      { average: { count: 6, expected: 7, rate: 0.08, shortRate: -0.025, calendarUncertain: true }, swap: true, delayed: false }));
+    expect(partial).toContain("+8.00%");
+    expect(partial).toContain("日历待核");
+    expect(partial).not.toContain("日历不确定时不显示");
     const wide = renderToStaticMarkup(createElement(TapeAverageCell,
       { average: { ...average, wideCount: 12 }, swap: false, delayed: false }));
     expect(wide).toContain("宽窗口估算");

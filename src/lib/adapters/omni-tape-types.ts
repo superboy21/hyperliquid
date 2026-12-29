@@ -25,14 +25,18 @@ export interface TapeSummary {
 export interface TapeAverage {
   rate: number | null;
   shortRate: number | null;
+  /** Swap: covered / requested calendar days. Perp: sampled / expected payments. */
   count: number;
   expected: number;
+  calendarUncertain?: boolean;
   /** Perp 30D only: selected forecasts more than 15 and at most 60 minutes early. */
   wideCount?: number;
 }
 
 export interface TapeHistory {
   points: TapePoint[];
+  /** Most recent elapsed scheduled Swap payment observed on Tape, not an official settlement timestamp. */
+  lastSwapPaymentTime?: number;
   analyzedAt: number;
   sampledAt: number;
   volatility: number | null; // annualized percent

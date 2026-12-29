@@ -138,7 +138,7 @@ export default function VariationalHistory({ symbol, clock, entry, timeZone, sym
         </div>
         <div className="flex flex-wrap gap-1" aria-label="历史时间范围">{ranges.map((item) => <button key={item.label} type="button" aria-pressed={range === item.label} onClick={() => setRange(item.label)} className={`${button} ${range === item.label ? active : inactive}`}>{item.label}</button>)}</div>
       </div>
-      <p className="mt-3 text-gray-400">近 7 天约每 15 分钟采样，7–30 天约每小时，更早约每 4 小时。缺失处断线。资金费曲线为年化预测，表格均值取每期支付前 15 分钟内的最后一次有效预测{!isSwap && "（仅 30 天均值中，7 天前及更早的支付放宽至 60 分钟）"}，覆盖不足 80% 不显示，均非实际结算。RFQ 仅供参考，$100k 卖出成本为推算值。</p>
+      <p className="mt-3 text-gray-400">近 7 天约每 15 分钟采样，7–30 天约每小时，更早约每 4 小时。缺失处断线。资金费曲线为年化预测，表格均值取每期支付前 15 分钟内的最后一次有效预测{isSwap ? "（多空均需有效；截至最近纽约 17:00 的 2、7、30 个日历天，含周末。外汇及贵金属按估算的 T+2 起息日分配，其他合约按支付日分配。缺期及疑似节假日不补算）" : "（仅 30 天均值中，7 天前及更早的支付放宽至 60 分钟）"}，{isSwap ? "有效日历天" : "覆盖"}不足 80% 不显示，均非实际结算。RFQ 仅供参考，$100k 卖出成本为推算值。</p>
       {entry.loading || entry.error || !entry.history?.points.length ? <StateMessage entry={entry} symbol={symbol} onRetry={onRetry} /> : <>
         <div className="mt-4 flex flex-wrap gap-1.5" aria-label="历史指标">{metrics.map((item, index) => <button key={item.label} type="button" aria-pressed={metricIndex === index} onClick={() => setMetricIndex(index)} className={`${button} ${metricIndex === index ? active : inactive}`}>{item.label}</button>)}</div>
         {series.some((line) => line.values.some((value) => value[1] !== null)) ? <div className="mt-3 min-w-0"><HistoryChart series={series} timeZone={timeZone} unit={metric.unit} /></div> : <p className="py-8 text-center text-gray-500">此范围内暂无该指标数据</p>}

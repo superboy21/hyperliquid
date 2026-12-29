@@ -52,6 +52,24 @@ describe("Variational snapshot", () => {
     expect(html).toContain("600 秒");
     expect(html).toContain("不代表真实盘口或深度");
   });
+  test("distinguishes estimated next and Tape last triple days from the usual weekday hint", () => {
+    const triple = Date.parse("2026-12-18T22:00:00Z");
+    const ordinary = Date.parse("2026-12-17T22:00:00Z");
+    const funding = { annualizedLongRate: -0.2, annualizedShortRate: 0.1, intervalLongRate: -0.001, intervalShortRate: 0.002 };
+    const data: VariationalMarketData = { ...common, contractType: "swap", nextFundingTime: triple, lastFunding: funding, nextFunding: funding };
+    const render = (lastSwapPaymentTime?: number, symbol = "USOIL-SWAP") => renderToStaticMarkup(createElement(VariationalSnapshot,
+      { data, markPrice: null, timeZone: "UTC", symbol, lastSwapPaymentTime }));
+    const missing = render();
+    expect(missing).toContain("预计 3 天");
+    expect(missing).toContain("通常周五 3 天");
+    expect(missing).toContain("节假日可能不同");
+    expect(missing).toContain("-20.0000%");
+    expect(render(triple).match(/预计 3 天/g)?.length).toBe(2);
+    const normal = render(ordinary);
+    expect(normal.match(/预计 3 天/g)?.length).toBe(1);
+    expect(normal).not.toContain("通常周五");
+    expect(render(undefined, "UNKNOWN-SWAP")).not.toContain("预计 3 天");
+  });
   test("distinguishes current unsettled and next perp funding", () => {
     const data: VariationalMarketData = { ...common, contractType: "perpetual",
       currentFunding: { annualizedRate: 0, intervalRate: 0 }, nextFunding: null };

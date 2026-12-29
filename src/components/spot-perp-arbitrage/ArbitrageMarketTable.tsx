@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import { getVariationalReferenceQuote, getVariationalReferenceImpact } from "@/lib/adapters/variational-quotes";
 import type { VariationalSwapFunding } from "@/lib/adapters/variational-types";
-import VariationalSnapshot from "./VariationalSnapshot";
+import VariationalSnapshot, { SwapCalendarLabel } from "./VariationalSnapshot";
 import VariationalHistory from "./VariationalHistory";
 import { TapeAverageCell, useOmniTape, type TapeRow } from "./OmniTapeReferences";
 import type { ImpactSpreadDetailResult } from "@/lib/impact-price";
@@ -273,7 +273,13 @@ function displayNumber(value: number | null, formatter: (value: number) => strin
     : <span className={`whitespace-nowrap font-mono text-xs ${className}`}>{formatter(value)}</span>;
 }
 
-function SwapFundingCell({ funding }: { funding: VariationalSwapFunding | null }) {
+export function usableLastSwapPaymentTime(last: number | null | undefined, next: number | null | undefined, delayed: boolean): number | undefined {
+  return !delayed && last != null && (next == null || last < next) ? last : undefined;
+}
+
+function SwapFundingCell({ funding, symbol, paymentTime, typicalWhenMissing }: {
+  funding: VariationalSwapFunding | null; symbol: string; paymentTime?: number | null; typicalWhenMissing?: boolean;
+}) {
   if (!funding) return <span className="text-gray-600">--</span>;
 
   function side(label: "多" | "空", annual: number | null, interval: number | null) {
@@ -293,6 +299,7 @@ function SwapFundingCell({ funding }: { funding: VariationalSwapFunding | null }
     <div className="flex flex-col items-end gap-px whitespace-nowrap text-[10px] text-gray-400">
       {side("多", funding.annualizedLongRate, funding.intervalLongRate)}
       {side("空", funding.annualizedShortRate, funding.intervalShortRate)}
+      <SwapCalendarLabel symbol={symbol} paymentTime={paymentTime} typicalWhenMissing={typicalWhenMissing} />
     </div>
   );
 }
@@ -570,6 +577,7 @@ export default function ArbitrageMarketTable({
             const summary = row.tape?.summary;
             const history = row.tape?.history;
             const delayed = Boolean(history && quoteClock - history.sampledAt > 30 * 60_000);
+            const lastSwapPaymentTime = usableLastSwapPaymentTime(history?.lastSwapPaymentTime, omni?.nextFundingTime, delayed);
             const change = omni ? summary?.change24h ?? null : row.change24h;
             const gap = summary?.gap24h;
             const detailId = `variational-snapshot-${encodeURIComponent(id)}`;
@@ -675,7 +683,7 @@ export default function ArbitrageMarketTable({
                 </td>
                 <td className="px-2.5 py-2 text-right">
                   {omni?.contractType === "swap" ? (
-                    <SwapFundingCell funding={omni.nextFunding} />
+                    <SwapFundingCell funding={omni.nextFunding} symbol={row.pair} paymentTime={omni.nextFundingTime} />
                   ) : row.predictedFundingRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
@@ -731,7 +739,7 @@ export default function ArbitrageMarketTable({
                 <td className="px-2.5 py-2 text-right"><span className="whitespace-nowrap font-mono text-xs text-gray-300">{omni?.contractType === "swap" ? "每交易日" : fundingIntervalLabel(row)}</span></td>
                 <td className="px-2.5 py-2 text-right">
                   {omni?.contractType === "swap" ? (
-                    <SwapFundingCell funding={omni.lastFunding} />
+                    <SwapFundingCell funding={omni.lastFunding} symbol={row.pair} paymentTime={lastSwapPaymentTime} typicalWhenMissing />
                   ) : omni || row.latestSettlementRate === null ? (
                     <span className="text-gray-600">--</span>
                   ) : (
@@ -752,7 +760,7 @@ export default function ArbitrageMarketTable({
               {omni && expanded && row.market.kind === "perp" && (
                 <tr id={detailId}><td colSpan={strategyOpen ? 18 : 17} className="px-3 py-3">
                   <div className="sticky left-3 w-[min(100%,calc(100vw-5rem))] max-w-5xl space-y-3">
-                    <VariationalSnapshot data={omni} markPrice={row.market.source.markPrice} timeZone={timeZone} />
+                    <VariationalSnapshot data={omni} markPrice={row.market.source.markPrice} timeZone={timeZone} symbol={row.pair} lastSwapPaymentTime={lastSwapPaymentTime} />
                     <VariationalHistory symbol={row.pair} clock={quoteClock} entry={row.tape ?? {}} timeZone={timeZone} symbols={tape.symbols}
                       comparisonSymbol={tape.comparisonSymbol} comparison={tape.comparison}
                       onCompare={setCompare} onRetry={tape.retryHistory} />

@@ -94,20 +94,21 @@ export function TapeAverageCell({ average, swap, loading, delayed }: {
   average?: TapeAverage; swap: boolean; loading?: boolean; delayed: boolean;
 }) {
   if (!average) return <span className="text-gray-500">{loading ? "…" : "--"}</span>;
-  const { rate, shortRate, count, expected, wideCount } = average;
-  const windowNote = wideCount === undefined
+  const { rate, shortRate, count, expected, wideCount, calendarUncertain } = average;
+  const windowNote = swap ? "每次支付前 15 分钟内最后一次多空均有效的预测，按支付覆盖的日历天分摊费用并折算年化，包含周末"
+    : wideCount === undefined
     ? "每期支付前 15 分钟内最后一次预测"
     : `取每期支付前最后一次有效预测。近 7 天限 15 分钟内，更早放宽至 60 分钟，其中 ${wideCount} 期提前超过 15 分钟`;
   const pct = (v: number) => <span className={`font-mono text-xs ${v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "text-gray-400"}`}>
     {v >= 0 ? "+" : ""}{(v * 100).toFixed(2)}%</span>;
   return (
     <div className="flex flex-col items-end whitespace-nowrap text-[10px] text-gray-400" title={
-      `Omni Tape · ${windowNote}，非结算。有效 ${count} / ${swap ? "已公布" : "预计"} ${expected} 期。${swap ? "多空分列，至少需两期，不按单一费率排序。" : "按周期时长加权。"}覆盖不足 80% 或历史不足不显示。`
+      `Omni Tape · ${windowNote}，非实际结算。${swap ? `有效 ${count} / ${expected} 个日历天。美东时间（ET）日历为估算，缺期及疑似节假日不补算。多空分列，不按单一费率排序。` : `有效 ${count} / 预计 ${expected} 期。按周期时长加权。`}覆盖不足 80% 或历史不足不显示。`
     }>
       {rate === null ? "--" : swap && shortRate !== null
         ? <><span>多 {pct(rate)}</span><span>空 {pct(shortRate)}</span></> : pct(rate)}
-      <span className="text-[9px] text-amber-400">{delayed ? "延迟 · " : ""}{rate === null ? "样本不足" : "预测年化"} {count}/{expected}</span>
-      {rate !== null && wideCount != null && wideCount > 0 && <span className="text-amber-400">宽窗口估算 · {wideCount} 期</span>}
+      <span className="text-[9px] text-amber-400">{delayed ? "延迟 · " : ""}{swap && calendarUncertain ? "日历待核" : rate === null ? "样本不足" : "预测年化"} {count}/{expected}{swap ? " 天" : ""}</span>
+      {!swap && rate !== null && wideCount != null && wideCount > 0 && <span className="text-amber-400">宽窗口估算 · {wideCount} 期</span>}
     </div>
   );
 }
