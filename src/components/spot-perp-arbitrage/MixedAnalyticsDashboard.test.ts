@@ -412,6 +412,17 @@ describe("MixedAnalyticsDashboard historical risk cards", () => {
 });
 
 describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
+  test("links to the guide after all pair metrics without replacing the analysis tab", () => {
+    for (const markup of [renderPairTrade(), render("pair-trade")]) {
+      const link = 'href="/search/pair-guide"';
+      expect(count(markup, link)).toBe(1);
+      expect(markup.indexOf(link)).toBeGreaterThan(markup.lastIndexOf("</details>"));
+      expect(markup.indexOf(link)).toBeGreaterThan(markup.indexOf("资金费率与流动性"));
+      expect(markup).toMatch(/<a [^>]*target="_blank"[^>]*>配对套利说明书/);
+    }
+    expect(render("ols")).not.toContain("/search/pair-guide");
+  });
+
   test("renders covered daily funding and blanks missing daily coverage", () => {
     const day = 24 * HOUR_MS;
     const base = pricedMixed([0, 1, 2, 3, 4, 5], COMPLETE_FUNDING);
