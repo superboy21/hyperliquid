@@ -287,7 +287,10 @@ export function ar1HalfLife(points: readonly PairResidualPoint[], intervalMs?: n
   const fit = regression(transitions.map(({ previous, current }) => ({ x: previous.residual, y: current.residual })), true);
   if (!fit) return unavailable("degenerate-series");
   const phi = fit.slope;
-  if (!(Math.abs(phi) > 0 && Math.abs(phi) < 1)) return unavailable("non-mean-reverting");
+  if (!Number.isFinite(phi)) return unavailable("degenerate-series");
+  // Zero persistence means the shock disappears in one step, not divergence.
+  if (phi === 0) return unavailable("zero-persistence");
+  if (Math.abs(phi) >= 1) return unavailable("non-mean-reverting");
   const halfLifePeriods = Math.log(0.5) / Math.log(Math.abs(phi));
   return available({
     phi, halfLifePeriods, halfLifeMs: intervalMs !== undefined && Number.isFinite(intervalMs) && intervalMs > 0 ? halfLifePeriods * intervalMs : null,

@@ -2,6 +2,8 @@
 
 ## Current State
 
+- `/search` always shows the half-life card in pair trading and OLS. Valid AR(1) estimates show elapsed time, candle count and interval even if ADF fails or is unavailable, with a caution in those cases. Insufficient samples, degenerate residuals, zero persistence and nonconvergence are distinguished.
+
 - `/search` pair diagnostics: freeze completed aligned candles at request start (`closeTime` is the OPEN timestamp). Selected pair fit / OLS full preset now drives all historical statistics, including ADF, half-life, rolling β dispersion and BTC exposure. Zoom projects model deviation (%) and Z at the visible endpoint without refitting; explicit viewport reset copies closed bounds. Applied β risk uses per-period 1:β reset, leg1 notional, 365-day year; adjacent returns never cross gaps. Added HE, price drift, 70/30 chronological frozen-β holdout HE, worst BTC decile HE, rolling 60-return R² and 60-price log β shift, daily ES95. Hide VaR99 below 250 days and hide raw log intercept/residual. Shared methodology is collapsed.
 - Fixed-quantity holding stats use entry through visible endpoint including current quote. Price and combined MDD use candle marks and assessed net funding, not intrabar peaks. Funding consistency uses fully held UTC days with observations on each nonspot leg (coverage shown, no missing-day zero fill); payback divides a fixed combined roundtrip cost of 0.1% of leg1 entry notional by positive mean daily funding. No manual cost input. This is a historical scenario, not guaranteed net PnL.
 

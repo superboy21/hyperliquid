@@ -61,6 +61,14 @@ describe("pair statistics", () => {
     expect(adf0(irregular, "ols", interval).reason).toBe("irregular-series");
   });
 
+  test("zero persistence is distinct from a nonconverging AR(1) fit", () => {
+    const base = pair(33, (i) => ({ first: i + 1, second: i + 1 }));
+    const residuals = analyzePair(base, { mode: "custom", beta: 1 }, { intervalMs: interval }).points;
+    const uncorrelated = residuals.map((point, i) => ({ ...point, residual: [0, 1, 0, -1][i % 4] }));
+    expect(ar1HalfLife(uncorrelated, interval).reason).toBe("zero-persistence");
+    expect(ar1HalfLife(residuals.map((point, i) => ({ ...point, residual: i })), interval).reason).toBe("non-mean-reverting");
+  });
+
   test("calculates AR(1) half-life, rolling beta stability, and exact BTC beta", () => {
     let residual = 0;
     let btcLog = 0;

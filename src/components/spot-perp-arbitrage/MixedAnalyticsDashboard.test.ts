@@ -267,6 +267,41 @@ function render(view: "pair-trade" | "ols", result = mixedResult(), volatility?:
 }
 
 describe("MixedAnalyticsDashboard historical risk cards", () => {
+  test("both views keep half-life visible with the period, elapsed time and ADF confidence", () => {
+    for (const view of ["ols", "pair-trade"]) {
+      for (const [stationary, note] of [
+        [true, "ADF 通过，均值回归参考"],
+        [false, "ADF 未通过，仅供参考"],
+        [null, "ADF 样本不足，仅供参考"],
+      ] as const) {
+        const markup = renderPairTrade({
+          view, result: { ...mixedResult(), interval: "4h" },
+          pairAnalysis: {
+            points: [],
+            stationarity: stationary === null
+              ? { available: false, value: null, reason: "insufficient-level-points" }
+              : { available: true, value: { stationary } },
+            halfLife: { available: true, value: { halfLifePeriods: 5.7, halfLifeMs: 5.7 * 4 * HOUR_MS } },
+          },
+        });
+        expect(markup.replace(/<[^>]+>/g, "")).toContain(`半衰期（Half-life）22 小时 48 分钟5.7 根 K 线 · 4h 周期 · ${note}`);
+      }
+    }
+  });
+
+  test("half-life distinguishes a nonconverging fit from missing or insufficient samples", () => {
+    for (const [reason, expected] of [
+      ["non-mean-reverting", "不收敛"],
+      ["insufficient-transitions", "--样本不足"],
+      ["degenerate-series", "--残差变化不足"],
+      ["zero-persistence", "不足 1 根 K 线"],
+    ]) {
+      const markup = renderPairTrade({ pairAnalysis: { points: [], halfLife: { available: false, value: null, reason } } });
+      expect(markup.replace(/<[^>]+>/g, "")).toContain(`半衰期（Half-life）${expected}`);
+    }
+    expect(renderPairTrade().replace(/<[^>]+>/g, "")).toContain("半衰期（Half-life）--样本不足");
+  });
+
   test("shares closed-window measures and hides VaR99 below 250 returns", () => {
     const diagnosticsMetrics = {
       hePercent: 42, driftPercent: 0.2, annualDriftPercent: 73, es95Percent: 3,

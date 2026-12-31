@@ -411,7 +411,7 @@ function OlsDiagnostics({ result, pairAnalysis, diagnosticsMetrics, olsModel, si
   const marketAnalytics = useMemo(() => isMixed(result)
     ? { kind: "mixed" as const, data: visibleDashboardAnalytics(result, range, 0, weights).dashboard }
     : { kind: "pair" as const, data: visiblePairDashboardAnalytics(result, range, 0, weights).dashboard }, [range, result, weights]);
-  const { coreCards } = pairDiagnosticCards(pairAnalysis);
+  const { coreCards } = pairDiagnosticCards(pairAnalysis, result.interval, fitWindowCount);
   const { cards: liquidityCards } = marketCards(result, marketAnalytics, weights);
   // The OLS view always uses its own automatic full-preset fit, so the applied β
   // mode is always "auto" here and no separate custom-β entry is shown.
@@ -424,18 +424,53 @@ function OlsDiagnostics({ result, pairAnalysis, diagnosticsMetrics, olsModel, si
     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h3 id="mixed-analytics-title" className="text-sm font-semibold text-white">当前预设范围 · 配对诊断</h3>{exactSelection && <p className="mt-1 font-mono text-xs text-violet-200">可见区间 {timeZone}：{formatChartTimeSelection(exactSelection, timeZone)}</p>}<p className="mt-1 text-xs text-gray-500">模型拟合使用完整预设；当前偏离与 Z 取可见末点。</p></div><span className={`w-fit rounded-full border px-2 py-1 text-[11px] ${pairAnalysis ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-gray-700 bg-gray-900 text-gray-500"}`}>{pairAnalysis ? "统计结果已载入" : pairAnalysis === undefined ? "统计计算中" : "统计结果不可用"}</span></div>
     <ScopeStrip mode={fitWindowMode} start={fitWindowStart} end={fitWindowEnd} count={fitWindowCount} unavailable={fitWindowUnavailable} interval={result.interval} timeZone={timeZone} beta={riskBeta} />
     <GroupedDiagnosticCards cards={groupedCards} />
-    <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700 bg-gray-900/65 p-3"><p className="text-[11px] text-gray-500">{card.label}</p><p className={`mt-1 font-mono text-sm font-semibold ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] leading-4 text-gray-600">{card.note}</p></div>)}</div>
+    <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700 bg-gray-900/65 p-3"><p className="text-[11px] text-gray-400">{card.label}</p><p className={`mt-1 font-mono text-sm font-semibold ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] leading-4 text-gray-400">{card.note}</p></div>)}</div>
     <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">资金费率与流动性</h4><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{liquidityCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label}</p><p className="mt-1 font-mono text-sm text-gray-300">{card.value}</p><p className="mt-1 text-[10px] text-gray-600">{card.note}</p></div>)}</div></div>
     <DiagnosticMethodology />
   </section>;
 }
 
-function pairDiagnosticCards(pairAnalysis: PairAnalysis | null | undefined, appliedBetaMode: PairBetaMode = "auto") {
+function halfLifeDuration(ms: number): string {
+  if (ms < 60_000) return ms < 1_000 ? "不足 1 秒" : `${Math.round(ms / 1_000)} 秒`;
+  const minutes = Math.round(ms / 60_000);
+  if (minutes >= 1440) return `${(minutes / 1440).toFixed(1)} 天`;
+  if (minutes < 60) return `${minutes} 分钟`;
+  const remainder = minutes % 60;
+  return `${Math.floor(minutes / 60)} 小时${remainder ? ` ${remainder} 分钟` : ""}`;
+}
+
+function halfLifeCard(analysis: PairAnalysis | null | undefined, interval: string | undefined, passed: boolean | null, fitCount: number) {
+  const label = "半衰期（Half-life）";
+  const estimate = statValue(analysis?.halfLife);
+  if (!estimate) {
+    const reason = analysis?.halfLife?.reason;
+    if (reason === "non-mean-reverting") {
+      return { label, value: "不收敛", note: "当前模型未检测到均值回归", tone: "text-rose-300" };
+    }
+    if (reason === "zero-persistence") {
+      return { label, value: "不足 1 根 K 线", note: "偏离无持续性，无法细分衰减时间", tone: "text-gray-400" };
+    }
+    const note = reason === "insufficient-transitions" || reason === "insufficient-points" || (!analysis && fitCount < 30)
+      ? "样本不足，至少需要 29 组相邻残差"
+      : reason === "degenerate-series" ? "残差变化不足，无法估计" : "拟合模型不可用";
+    return { label, value: "--", note, tone: "text-gray-400" };
+  }
+
+  const bars = `${decimal(estimate.halfLifePeriods, 1)} 根 K 线`;
+  const ms = estimate.halfLifeMs;
+  const duration = ms !== null && Number.isFinite(ms) && ms > 0 ? halfLifeDuration(ms) : null;
+  const status = passed === true ? "ADF 通过，均值回归参考"
+    : passed === false ? "ADF 未通过，仅供参考"
+      : analysis?.stationarity?.reason === "insufficient-level-points" ? "ADF 样本不足，仅供参考" : "ADF 不可用，仅供参考";
+  const note = [duration && bars, interval && `${interval} 周期`, estimate.oscillatory && "振荡衰减", status].filter(Boolean).join(" · ");
+  return { label, value: duration ?? bars, note, tone: passed === true ? "text-emerald-300" : "text-amber-300" };
+}
+
+function pairDiagnosticCards(pairAnalysis: PairAnalysis | null | undefined, interval: string | undefined, fitCount: number, appliedBetaMode: PairBetaMode = "auto") {
   const model = payload<{ kind?: string; alpha?: number; beta?: number }>(pairAnalysis?.model);
   const latest = pairAnalysis?.points.length ? pairAnalysis.points[pairAnalysis.points.length - 1] : null;
   const stationarityPassed = pickBoolean(pairAnalysis?.stationarity, ["stationary", "passes5Percent", "passed5Percent", "pass5Percent", "passed"]);
   const adf = pickNumber(pairAnalysis?.stationarity, ["adf", "adfStatistic", "statistic", "value"]);
-  const halfLife = pickNumber(pairAnalysis?.halfLife, ["halfLifePeriods", "periods", "halfLife", "value"]);
   const remainingBtcBeta = pickNumber(pairAnalysis?.btcBeta, ["remainingBtcBeta", "residualBtcBeta", "beta", "value"]);
   const btcBetaRSquared = pickNumber(pairAnalysis?.btcBeta, ["rSquared", "r2", "rSquaredValue"]);
   // The residual note must name the β actually applied by the scenario, not the
@@ -452,7 +487,7 @@ function pairDiagnosticCards(pairAnalysis: PairAnalysis | null | undefined, appl
     { label: "当前模型偏离", value: signedPercent(latest?.modelDeviationPercent ?? null), note: `可见末点${appliedBetaNote}`, tone: "text-violet-200" },
     { label: "当前 Rolling Z", value: decimal(latest?.zScore ?? null, 2), note: "可见末点 · 最近 60 根，至少 20 根连续 K 线", tone: "text-cyan-300" },
     { label: "ADF(0) 近似", value: stationarityPassed === null ? "--" : stationarityPassed ? "通过5%近似阈值" : "未通过5%近似阈值", note: adf === null ? "统计量不可用" : `ADF(0) ${decimal(adf, 3)}`, tone: stationarityPassed ? "text-emerald-300" : stationarityPassed === false ? "text-amber-300" : "text-gray-500" },
-    ...(stationarityPassed === true ? [{ label: "半衰期", value: halfLife === null ? "--" : `${decimal(halfLife, 1)} 根`, note: "仅在通过5%近似阈值时展示", tone: "text-sky-300" }] : []),
+    halfLifeCard(pairAnalysis, interval, stationarityPassed, fitCount),
     { label: "剩余 BTC Beta", value: decimal(remainingBtcBeta, 4), note: `组合残余的 BTC 暴露 · R² ${decimal(btcBetaRSquared, 3)}`, tone: "text-rose-300" },
   ];
   return { coreCards, model };
@@ -678,7 +713,7 @@ function DiagnosticMethodology({ pairTrade = false }: { pairTrade?: boolean }) {
     <p>对冲有效性 = [1 − 方差(r1 − 应用 β×r2) / 方差(r1)] × 100%，至少 30 个收益；价格漂移为每根组合收益均值，年化按 365 天简单折算。应用 β 用于风险与交易，自动对数价格 OLS β 和收益率拟合 β 分别展示，不一定相同。</p>
     <p>按时间 70/30 划分，训练 β 冻结后验证；至少 30 个训练收益及 20 个测试收益。固定或手选 β 若依据全样本选择，验证并非独立。滚动收益率 R² 使用最近 60 个连续收益，滚动价格 β 使用最近 60 个连续价格；当前 Z 最多 60 点、至少 20 点。极端行情选匹配 BTC 最差 10% 收益，至少 10 个尾部样本。</p>
     <p>{VAR_METHOD_NOTE} VaR 95% 和 ES 95% 至少 100 个日收益，VaR 99% 至少 250 个；ES 是最差 5% 日收益的平均损失。波动率为样本标准差，按 K 线周期及 365 天年化。历史估计不代表未来最大亏损。</p>
-    <p>ADF(0) 不是交易信号，半衰期仅在通过 5% 近似阈值时显示。拟合可能包含前视信息；固定数量持仓与每期重设的风险代理不同。</p>
+    <p>半衰期是 AR(1) 模型估计的偏离幅度衰减一半所需时间，不是预计平仓时间。ADF(0) 未通过或不可用时，估计值仅供参考。拟合可能包含前视信息；固定数量持仓与每期重设的风险代理不同。</p>
     {pairTrade && <p>成本回收期按双腿往返总成本为腿1入场本金的 {ROUND_TRIP_COST_PERCENT}% 估算。价格 PnL 曲线不含资金费率、手续费与滑点。币本位固定美元面值合约按面值与费率计算资金收益；代理价格标记为估算。历史年化不是未来收益预测。</p>}
   </details>;
 }
@@ -1143,7 +1178,7 @@ function PairTradeDiagnostics({ result, sourceResult, asOfMs, inverseFundingLegs
   const marketAnalytics = useMemo(() => isMixed(result)
     ? { kind: "mixed" as const, data: visibleDashboardAnalytics(result, range, 0, weights).dashboard }
     : { kind: "pair" as const, data: visiblePairDashboardAnalytics(result, range, 0, weights).dashboard }, [range, result, weights]);
-  const { coreCards, model } = pairDiagnosticCards(pairAnalysis, betaSource);
+  const { coreCards, model } = pairDiagnosticCards(pairAnalysis, result.interval, fitWindowCount, betaSource);
   const pairTradeFundingUnavailable = pairTrade == null || !Number.isFinite(pairTrade.beta) || pairTrade.beta <= 0;
   const { cards: liquidityCards, leg1, leg2 } = marketCards(result, marketAnalytics, weights, pairTradeFundingUnavailable);
   const latest = pairTrade?.points.findLast((point) => (
@@ -1261,7 +1296,7 @@ function PairTradeDiagnostics({ result, sourceResult, asOfMs, inverseFundingLegs
       <p className="mt-3 rounded border border-amber-500/20 bg-amber-950/20 px-3 py-2 text-xs text-amber-200" role="status">{pairTradeUnavailableReason(pairTradeReason)}</p>
     )}
     {pairTrade && <HoldingSummary holding={legReturns?.holding} />}
-    <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">配对诊断</h4><GroupedDiagnosticCards cards={pairGroupedCards} /><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label}</p><p className={`mt-1 font-mono text-sm ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] text-gray-600">{card.note}</p></div>)}</div></div>
+    <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">配对诊断</h4><GroupedDiagnosticCards cards={pairGroupedCards} /><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-400">{card.label}</p><p className={`mt-1 font-mono text-sm ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] leading-4 text-gray-400">{card.note}</p></div>)}</div></div>
     <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">资金费率与流动性</h4><div className="mt-2 rounded-md border border-cyan-500/35 bg-cyan-950/20 p-3"><p className="text-xs font-semibold text-cyan-200">入场后 1:β 加权年化资金费率差</p><p className="mt-1 font-mono text-lg font-semibold text-cyan-100">{postEntryFundingValue}</p><p className="mt-1 text-[10px] leading-4 text-gray-400">{postEntryFundingReason}</p></div><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{liquidityCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label.includes("历史资金费率") ? card.label.replace("历史", "视窗历史") : card.label}</p><p className="mt-1 font-mono text-sm text-gray-300">{card.value}</p><p className="mt-1 text-[10px] text-gray-600">当前可视窗口历史统计。{card.note}</p></div>)}</div></div>
     <DiagnosticMethodology pairTrade />
   </section>;
