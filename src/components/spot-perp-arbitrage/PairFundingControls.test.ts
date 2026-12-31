@@ -189,7 +189,6 @@ function renderCombo(options: {
   return renderToStaticMarkup(createElement(ComboSearchCandlesChart, {
     data,
     pairAnalysis: null,
-    pairTradeAnalysis: null,
     pairTrade: trade,
     pairTradeReason: trade ? null : "invalid-beta",
     interval,
@@ -209,7 +208,6 @@ function renderSpot(options: {
   return renderToStaticMarkup(createElement(SpotContainingCombinationChart, {
     result,
     pairAnalysis: null,
-    pairTradeAnalysis: null,
     pairTrade: trade,
     pairTradeReason: trade ? null : "invalid-beta",
     view,
@@ -337,6 +335,24 @@ describe("ComboSearchCandlesChart pair-trade funding toggles", () => {
       expect(controlGroup(markup, LEGACY_CONTROL_GROUP)).toBe("");
       expect(toggle(markup, FUNDING_ONE_TO_ONE)).toBeNull();
       expect(toggle(markup, FUNDING_ONE_TO_BETA)).toBeNull();
+    }
+  });
+});
+
+describe("pair chart explanatory copy", () => {
+  test("both chart variants describe model deviation and viewport scope", () => {
+    for (const render of [renderCombo, renderSpot]) {
+      const ols = render({ view: "ols" });
+      expect(ols).toContain("上轨为模型偏离百分比");
+      expect(ols).toContain("历史诊断按已收盘拟合窗口，不随缩放");
+      const trade = render({ view: "pair-trade" });
+      expect(trade).toContain("配对图缩放影响当前偏离/Z、持仓末点与费率流动性摘要");
+      expect(trade).toContain("精确区间只高亮、不改拟合与入场");
+      for (const markup of [ols, trade]) {
+        expect(markup).not.toContain("残差");
+        expect(markup).not.toContain("ε");
+        expect(markup).not.toContain("α");
+      }
     }
   });
 });

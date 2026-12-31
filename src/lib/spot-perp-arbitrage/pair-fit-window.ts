@@ -25,6 +25,21 @@ export interface PairFitWindowSelection {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * AlignedPairClose.closeTime is the candle OPEN time. Freeze the cutoff at
+ * request start: waiting or zooming must not turn a partial quote into a close.
+ * Keep the original input for live deviation, Z and fixed-quantity PnL.
+ */
+export function completedPairCloses(
+  input: readonly AlignedPairClose[],
+  intervalMs: number,
+  asOfMs: number,
+): AlignedPairClose[] {
+  if (!(intervalMs > 0) || !Number.isFinite(intervalMs) || !Number.isFinite(asOfMs)) return [];
+  return normalizeAlignedPairCloses(input).filter((point) => point.closeTime + intervalMs <= asOfMs);
+}
+
 const PRESET_DAYS: Partial<Record<PairFitWindowMode, number>> = {
   "7d": 7,
   "30d": 30,

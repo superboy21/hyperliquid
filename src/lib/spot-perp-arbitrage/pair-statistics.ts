@@ -160,6 +160,9 @@ function regression(rows: readonly { x: number; y: number }[], withIntercept: bo
   slope: number; intercept: number; rSquared: number | null; slopeStdError: number | null;
 } | null {
   if (rows.length === 0) return null;
+  // Repeated logs can round their mean away from the common value. A flat
+  // regressor still has zero variance and must not produce a spurious hedge.
+  if (withIntercept && rows.every((row) => row.x === rows[0].x)) return null;
   const meanX = rows.reduce((sum, row) => sum + row.x, 0) / rows.length;
   const meanY = rows.reduce((sum, row) => sum + row.y, 0) / rows.length;
   const denominator = withIntercept
@@ -176,7 +179,7 @@ function regression(rows: readonly { x: number; y: number }[], withIntercept: bo
   const total = rows.reduce((sum, row) => sum + (row.y - meanY) ** 2, 0);
   const degreesOfFreedom = rows.length - (withIntercept ? 2 : 1);
   const slopeStdError = degreesOfFreedom > 0 ? Math.sqrt(sse / degreesOfFreedom / denominator) : null;
-  return { slope, intercept, rSquared: total === 0 ? null : 1 - sse / total, slopeStdError };
+  return { slope, intercept, rSquared: total === 0 || rows.every((row) => row.y === rows[0].y) ? null : 1 - sse / total, slopeStdError };
 }
 
 /** Fits ln(P1) = alpha + beta ln(P2) + residual. */
@@ -372,51 +375,27 @@ export function analyzePair(
 }
 
 /**
- * Projects a fixed fitted model onto a viewport. Residuals and rolling Z scores
- * are calculated over the complete supplied preset series before viewport
- * slicing, while viewport-local diagnostics are recalculated from only the
- * visible samples. The model and its fitted sample count are never refit.
+ * Only the plotted points use the full (possibly live) series. The historical
+ * diagnosis, its sample count and the model belong to the completed fit window.
  */
-export function analyzePairViewport(
+export function projectPairAnalysis(
   fullAligned: readonly AlignedPairClose[],
   fittedAnalysis: PairAnalysis,
+): PairAnalysis {
+  const model = fittedAnalysis.model.value;
+  if (!model) return fittedAnalysis;
+  const points = residualPoints(fullAligned, model, fittedAnalysis.diagnostics.intervalMs ?? undefined);
+  return { ...fittedAnalysis, points, residuals: points };
+}
+
+/** Slice after rolling Z has warmed up. Zoom never refits or discards the historical diagnostics. */
+export function selectPairViewport(
+  projected: PairAnalysis,
   viewport: { startTime: number; endTime: number } | null,
-  options: PairAnalysisOptions = {},
-): PairAnalysis | null {
-  const model = fittedAnalysis.model;
-  if (!model.available || model.value === null) return null;
-  if (viewport !== null && (
-    !Number.isFinite(viewport.startTime)
-    || !Number.isFinite(viewport.endTime)
-    || viewport.startTime > viewport.endTime
-  )) return null;
-
-  const aligned = normalizeAlignedPairCloses(fullAligned);
-  const allResiduals = residualPoints(aligned, model.value, options.intervalMs);
-  const visibleAligned = viewport === null
-    ? aligned
-    : aligned.filter((point) => point.closeTime >= viewport.startTime && point.closeTime <= viewport.endTime);
-  if (visibleAligned.length === 0) return null;
-
-  const startTime = viewport?.startTime ?? visibleAligned[0].closeTime;
-  const endTime = viewport?.endTime ?? visibleAligned[visibleAligned.length - 1].closeTime;
-  const visibleResiduals = allResiduals.filter((point) => point.closeTime >= startTime && point.closeTime <= endTime);
-  const stationarity = adf0(visibleResiduals, model.value.kind, options.intervalMs);
-  const rollingBeta = rollingBetaStability(visibleAligned, options.intervalMs);
-
-  return {
-    aligned: visibleAligned,
-    model,
-    residuals: visibleResiduals,
-    points: visibleResiduals,
-    adf: stationarity,
-    stationarity,
-    halfLife: ar1HalfLife(visibleResiduals, options.intervalMs),
-    rollingBeta,
-    hedgeStability: rollingBeta,
-    btcBeta: btcResidualBeta(visibleResiduals, options.btcCloses, options.intervalMs, options.btcSource),
-    diagnostics: { alignedPointCount: visibleAligned.length, intervalMs: options.intervalMs ?? null },
-  };
+): PairAnalysis {
+  if (!viewport) return projected;
+  const points = projected.points.filter(({ time }) => time >= viewport.startTime && time <= viewport.endTime);
+  return { ...projected, points, residuals: points };
 }
 
 // Readable aliases for consumers that prefer verb-based names.

@@ -4,7 +4,7 @@ import type { SpotContainingCombinationResult } from "./combine";
 import type { PerpMarket, SpotMarket } from "./model";
 import { alignedPairCloses } from "./pair-adapter";
 import { calculatePairTradeSeries } from "./pair-trade";
-import { calculatePairLegReturns } from "./pair-leg-returns";
+import { calculatePairLegReturns, fundingPaybackDays } from "./pair-leg-returns";
 
 const HOUR = 3_600_000;
 const YEAR = 365 * 24 * HOUR;
@@ -126,6 +126,99 @@ function tradeFor(
   if (!trade.available || !trade.value) throw new Error(`fixture trade unavailable: ${trade.reason}`);
   return trade.value as NonNullable<typeof trade.value>;
 }
+
+describe("holding metrics", () => {
+  test("net simultaneous opposing settlements before marking each candle", () => {
+    const result = perpCombo(rows(0, 3, () => [100, 100]), [{
+      t: HOUR, r1: 0.01, r2: 0.01,
+      first: [{ time: HOUR, rate: 0.01, markPrice: 100 }],
+      second: [{ time: HOUR, rate: 0.01, markPrice: 100 }],
+    }]);
+    const holding = calculatePairLegReturns(result, tradeFor(result), 3 * HOUR, HOUR, NEVER).holding!;
+    expect(holding.combinedMddPercent).toBe(0);
+  });
+
+  test("price drawdown and beta remain available without funding entry boundary", () => {
+    const result = perpCombo(rows(0, 2, (i) => [i === 1 ? 120 : i === 2 ? 90 : 100, i === 2 ? 60 : 50]));
+    const holding = calculatePairLegReturns(result, tradeFor(result, 2), 2 * HOUR, null, NEVER).holding!;
+    expect(holding.priceMddPercent).toBeCloseTo(70);
+    expect(holding.effectiveBeta).toBeCloseTo(2 * 1.2 / 0.9);
+    expect(holding.combinedMddPercent).toBeNull();
+    const inverse = calculatePairLegReturns(result, tradeFor(result, 2), 2 * HOUR, null, NEVER, [true, true]).holding!;
+    expect(inverse.effectiveBeta).toBe(2);
+  });
+
+  test("inclusive candle close completes UTC day but excludes next-day settlement", () => {
+    const result = perpCombo(rows(0, 47, () => [100, 100]), [{
+      t: 25 * HOUR, r1: 0.01, r2: 0,
+      first: [{ time: 25 * HOUR, rate: 0.01, markPrice: 100 }, { time: 48 * HOUR, rate: 1, markPrice: 100 }],
+      second: [{ time: 25 * HOUR, rate: 0, markPrice: 100 }],
+    }]);
+    for (const series of [result.candles, result.leg1Points!, result.leg2Points!]) {
+      series[series.length - 1].closeTime = 48 * HOUR - 1;
+    }
+    const trade = tradeFor(result);
+    const held = calculatePairLegReturns(result, trade, 47 * HOUR, HOUR, 48 * HOUR).holding!;
+    expect(held.totalDays).toBe(1);
+    expect(held.coveredDays).toBe(1);
+    expect(held.meanDailyFundingPercent).toBeCloseTo(-1);
+    const live = calculatePairLegReturns(result, trade, 47 * HOUR, HOUR, 48 * HOUR - 1).holding!;
+    expect(live.totalDays).toBe(0);
+  });
+
+  test("fixed quantities, live endpoint and settlement signs with a mixed short perp", () => {
+    const list = rows(0, 48, (i) => [i === 24 ? 120 : i === 48 ? 90 : 100, 50]);
+    const result = mixedCombo({ list, perpLeg: 2, funding: [
+      { t: HOUR, rate: 0.01, settlements: [
+        { time: HOUR, rate: 0.01, markPrice: 50 },
+        { time: 25 * HOUR, rate: -0.02, markPrice: 50 },
+      ] },
+    ] });
+    const holding = calculatePairLegReturns(result, tradeFor(result, 2), 48 * HOUR, HOUR, 48 * HOUR + 1).holding!;
+    expect(holding.priceMddPercent).toBeCloseTo(30);
+    expect(holding.effectiveBeta).toBeCloseTo(2 / 0.9);
+    expect(holding.totalDays).toBe(1);
+    expect(holding.coveredDays).toBe(1);
+    expect(holding.meanDailyFundingPercent).toBeCloseTo(-4);
+    expect(holding.longestNegativeDays).toBe(1);
+    expect(holding.combinedMddPercent).not.toBeNull();
+  });
+
+  test("coverage requires both perp legs and gaps break negative streaks", () => {
+    const list = rows(0, 120, () => [100, 100]);
+    const funding = [25, 73, 97].map((h) => ({
+      t: h * HOUR, r1: 0.01, r2: 0,
+      first: [{ time: h * HOUR, rate: 0.01, markPrice: 100 }],
+      second: [{ time: h * HOUR, rate: 0, markPrice: 100 }],
+    }));
+    const result = perpCombo(list, funding);
+    const holding = calculatePairLegReturns(result, tradeFor(result), 119 * HOUR, HOUR, NEVER).holding!;
+    expect(holding.totalDays).toBe(4);
+    expect(holding.coveredDays).toBe(3);
+    expect(holding.longestNegativeDays).toBe(2);
+    expect(holding.positiveDayPercent).toBe(0);
+    expect(holding.combinedMddPercent).toBeNull();
+  });
+
+  test("missing funding price fails combined MDD, inverse face does not", () => {
+    const result = perpCombo(rows(0, 3, () => [100, 50]), [{
+      t: HOUR, r1: 0.01, r2: 0, first: [{ time: HOUR, rate: 0.01 }],
+      second: [{ time: HOUR, rate: 0, markPrice: 50 }],
+    }]);
+    const trade = tradeFor(result);
+    result.leg1Points = (result.leg1Points ?? []).filter((p) => p.openTime !== HOUR);
+    expect(calculatePairLegReturns(result, trade, 3 * HOUR, HOUR, NEVER).holding!.combinedMddPercent).toBeNull();
+    expect(calculatePairLegReturns(result, trade, 3 * HOUR, HOUR, NEVER, [true, false]).holding!.combinedMddPercent).toBeCloseTo(1);
+  });
+
+  test("validates round-trip payback inputs", () => {
+    expect(fundingPaybackDays(0.2, 0.6)).toBeCloseTo(3);
+    expect(fundingPaybackDays(0.2, 0)).toBe(0);
+    expect(fundingPaybackDays(0, 1)).toBeNull();
+    expect(fundingPaybackDays(1, -1)).toBeNull();
+    expect(fundingPaybackDays(Infinity, 1)).toBeNull();
+  });
+});
 
 describe("per-settlement funding formula", () => {
   test("inverse USD-face funding works on both sides without settlement prices and leaves linear funding unchanged", () => {

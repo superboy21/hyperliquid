@@ -96,6 +96,28 @@ export interface PairLegReturns {
   fundingWindowStartTime: number | null;
   /** Exclusive funding window end, clamped to `now`, or null. */
   fundingWindowEndTime: number | null;
+  holding?: PairHoldingMetrics;
+}
+
+export interface PairHoldingMetrics {
+  priceMddPercent: number | null;
+  combinedMddPercent: number | null;
+  positiveDayPercent: number | null;
+  meanDailyFundingPercent: number | null;
+  medianDailyFundingPercent: number | null;
+  longestNegativeDays: number | null;
+  effectiveBeta: number | null;
+  coveredDays: number;
+  totalDays: number;
+}
+
+/** Break-even holding time using total round-trip cost on the leg1 notional. */
+export function fundingPaybackDays(meanDailyFundingPercent: number | null, roundTripPercent: number | null): number | null {
+  if (meanDailyFundingPercent === null || roundTripPercent === null
+    || !Number.isFinite(meanDailyFundingPercent) || meanDailyFundingPercent <= 0
+    || !Number.isFinite(roundTripPercent) || roundTripPercent < 0) return null;
+  const value = roundTripPercent / meanDailyFundingPercent;
+  return Number.isFinite(value) ? value : null;
 }
 
 interface AlignedRow {
@@ -157,6 +179,7 @@ interface FundingAssessment {
   priceMissing: boolean;
   basis: FundingPriceBasis | null;
   note: PairLegFundingNote | null;
+  cashFlows: Array<{ time: number; percent: number | null }>;
 }
 
 const YEAR_MS = ANALYTICS_YEAR_MS;
@@ -475,6 +498,7 @@ function emptyAssessment(note: PairLegFundingNote, incomplete = false): FundingA
     priceMissing: false,
     basis: null,
     note,
+    cashFlows: [],
   };
 }
 
@@ -494,6 +518,7 @@ function spotAssessment(): FundingAssessment {
     priceMissing: false,
     basis: null,
     note: "spot",
+    cashFlows: [],
   };
 }
 
@@ -555,6 +580,7 @@ function assessFunding(options: {
       priceMissing: false,
       basis: null,
       note: "no-post-entry-settlements",
+      cashFlows: [],
     };
   }
 
@@ -565,11 +591,13 @@ function assessFunding(options: {
   let nonFinite = false;
   let coverageStartTime: number | null = null;
   let coverageEndTime: number | null = null;
+  const cashFlows: FundingAssessment["cashFlows"] = [];
 
   for (const observation of included) {
     if (inverseFunding) {
       bases.add("usd-face");
       weighted += observation.rawRate;
+      cashFlows.push({ time: observation.time, percent: -side * observation.rawRate * 100 });
       if (!Number.isFinite(weighted)) nonFinite = true;
       sampleCount += observation.sampleCount;
       if (coverageStartTime === null || observation.time < coverageStartTime) coverageStartTime = observation.time;
@@ -581,12 +609,14 @@ function assessFunding(options: {
       : observation.markPrice;
     if (price === null) {
       priceMissing = true;
+      cashFlows.push({ time: observation.time, percent: null });
       continue;
     }
     bases.add(observation.bucketLevel
       ? "bucket-candle"
       : observation.markPrice === null ? "candle-proxy" : "settlement-mark");
     const contribution = observation.rawRate * price / entryPrice!;
+    cashFlows.push({ time: observation.time, percent: Number.isFinite(contribution) ? -side * contribution * 100 : null });
     if (!Number.isFinite(contribution)) nonFinite = true;
     weighted += contribution;
     sampleCount += observation.sampleCount;
@@ -605,9 +635,10 @@ function assessFunding(options: {
       sampleCount,
       coverageStartTime,
       coverageEndTime,
+      cashFlows,
     };
   }
-  if (nonFinite) return emptyAssessment("non-finite-funding");
+  if (nonFinite) return { ...emptyAssessment("non-finite-funding"), cashFlows };
 
   const rawPercent = -side * weighted * 100;
   const percent = rawPercent === 0 ? 0 : rawPercent;
@@ -630,6 +661,7 @@ function assessFunding(options: {
     priceMissing: false,
     basis: combineBasis(bases),
     note: null,
+    cashFlows,
   };
 }
 
@@ -666,6 +698,127 @@ function buildLeg(
 function legIsSpot(result: ComboCandleResult | SpotContainingCombinationResult, leg: 1 | 2): boolean {
   if (!("kind" in result)) return false;
   return (leg === 1 ? result.leg1.kind : result.leg2.kind) === "spot";
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function holdingMetrics(options: {
+  rows: readonly AlignedRow[];
+  trade: PairTradeSeries;
+  entryOpenTime: number | null;
+  window: FundingWindow | null;
+  latestRow: AlignedRow | null;
+  spots: readonly [boolean, boolean];
+  inverse: readonly [boolean, boolean];
+  funding: readonly [FundingAssessment, FundingAssessment];
+  completedEnd: number | null;
+}): PairHoldingMetrics {
+  const { rows, trade, entryOpenTime, window, latestRow, spots, inverse, funding: assessments, completedEnd } = options;
+  const empty: PairHoldingMetrics = {
+    priceMddPercent: null, combinedMddPercent: null, positiveDayPercent: null,
+    meanDailyFundingPercent: null, medianDailyFundingPercent: null,
+    longestNegativeDays: null, effectiveBeta: null, coveredDays: 0, totalDays: 0,
+  };
+  const first = positiveNumber(trade.entryFirstClose);
+  const second = positiveNumber(trade.entrySecondClose);
+  const beta = positiveNumber(trade.beta);
+  if (!latestRow || entryOpenTime === null || first === null || second === null || beta === null) return empty;
+  const latestFirst = positiveNumber(latestRow.firstClose);
+  const latestSecond = positiveNumber(latestRow.secondClose);
+  if (latestFirst !== null && latestSecond !== null) {
+    const effective = beta * (inverse[1] && !spots[1] ? 1 : latestSecond / second)
+      / (inverse[0] && !spots[0] ? 1 : latestFirst / first);
+    empty.effectiveBeta = Number.isFinite(effective) ? effective : null;
+  }
+  const firstDay = window ? Math.ceil(window.start / DAY_MS) * DAY_MS : 0;
+  const dayEnd = window ? Math.floor((completedEnd ?? window.end) / DAY_MS) * DAY_MS : 0;
+  empty.totalDays = Math.max(0, (dayEnd - firstDay) / DAY_MS);
+  const days = new Map<number, { mask: number; value: number; valid: boolean }>();
+  const events: Array<{ time: number; funding: number }> = [];
+  let fundingValid = true;
+  for (const leg of [1, 2] as const) {
+    if (spots[leg - 1]) continue;
+    const assessment = assessments[leg - 1];
+    if (assessment.percent === null) fundingValid = false;
+    for (const flow of assessment.cashFlows) {
+      const contribution = flow.percent === null ? null : flow.percent * (leg === 1 ? 1 : beta);
+      const valid = contribution !== null && Number.isFinite(contribution);
+      if (!valid) fundingValid = false;
+      else events.push({ time: flow.time, funding: contribution });
+      const day = Math.floor(flow.time / DAY_MS) * DAY_MS;
+      if (day >= firstDay && day < dayEnd) {
+        const item = days.get(day) ?? { mask: 0, value: 0, valid: true };
+        item.mask |= leg === 1 ? 1 : 2;
+        if (valid) item.value += contribution;
+        else item.valid = false;
+        days.set(day, item);
+      }
+    }
+  }
+  const requiredMask = (spots[0] ? 0 : 1) | (spots[1] ? 0 : 2);
+  // A spot/spot pair has complete zero funding for every fully held day.
+  if (requiredMask === 0) {
+    empty.coveredDays = empty.totalDays;
+    if (empty.totalDays > 0) {
+      empty.positiveDayPercent = 0;
+      empty.meanDailyFundingPercent = 0;
+      empty.medianDailyFundingPercent = 0;
+      empty.longestNegativeDays = 0;
+    }
+  } else {
+    const covered = [...days.entries()].filter(([, d]) => d.valid && (d.mask & requiredMask) === requiredMask)
+      .sort((a, b) => a[0] - b[0]);
+    empty.coveredDays = covered.length;
+    if (covered.length) {
+      const values = covered.map(([, d]) => d.value);
+      const sorted = [...values].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      empty.meanDailyFundingPercent = values.reduce((a, b) => a + b, 0) / values.length;
+      empty.medianDailyFundingPercent = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+      empty.positiveDayPercent = values.filter((value) => value > 0).length / values.length * 100;
+      let streak = 0;
+      let longest = 0;
+      let previous: number | null = null;
+      for (const [day, item] of covered) {
+        streak = item.value < 0 ? (previous === day - DAY_MS ? streak + 1 : 1) : 0;
+        longest = Math.max(longest, streak);
+        previous = day;
+      }
+      empty.longestNegativeDays = longest;
+    }
+    if (empty.coveredDays < empty.totalDays) fundingValid = false;
+  }
+  events.sort((a, b) => a.time - b.time);
+  let eventIndex = 0;
+  let accrued = 0;
+  let pricePeak = 0;
+  let combinedPeak = 0;
+  let priceMdd = 0;
+  let combinedMdd = 0;
+  let priceValid = true;
+  for (const row of rows) {
+    if (row.time <= entryOpenTime || row.time > latestRow.time) continue;
+    const time = row === latestRow && window ? window.end : row.endTime;
+    while (eventIndex < events.length && events[eventIndex].time < time) accrued += events[eventIndex++].funding;
+    const p1 = positiveNumber(row.firstClose);
+    const p2 = positiveNumber(row.secondClose);
+    if (p1 === null || p2 === null) {
+      priceValid = false;
+      continue;
+    }
+    const lastPrice = ((p1 / first - 1) - beta * (p2 / second - 1)) * 100;
+    if (!Number.isFinite(lastPrice) || !Number.isFinite(accrued)) {
+      priceValid = false;
+      continue;
+    }
+    pricePeak = Math.max(pricePeak, lastPrice);
+    priceMdd = Math.max(priceMdd, pricePeak - lastPrice);
+    combinedPeak = Math.max(combinedPeak, lastPrice + accrued);
+    combinedMdd = Math.max(combinedMdd, combinedPeak - lastPrice - accrued);
+  }
+  empty.priceMddPercent = priceValid && Number.isFinite(priceMdd) ? priceMdd : null;
+  empty.combinedMddPercent = window && priceValid && fundingValid && Number.isFinite(combinedMdd) ? combinedMdd : null;
+  return empty;
 }
 
 /**
@@ -772,23 +925,38 @@ export function calculatePairLegReturns(
     });
   };
 
+  const firstFunding = firstSpot ? spotAssessment() : assessPerpLeg(1);
+  const secondFunding = secondSpot ? spotAssessment() : assessPerpLeg(2);
+  const interval = finiteNumber(getSearchIntervalMs(result.interval));
+  const nominalEnd = latestRow && interval !== null ? latestRow.time + interval : null;
+  // Inclusive exchange close timestamps are one millisecond short of the
+  // actual completed boundary; do not extend a live-clamped window.
+  const completedEnd = window && latestRow && nominalEnd !== null
+    && latestRow.endTime === nominalEnd - 1 && window.end === latestRow.endTime
+    && Number.isFinite(now) && now >= nominalEnd ? nominalEnd : window?.end ?? null;
+
   return {
     first: buildLeg(
       firstSpot,
       postEntry ? entryFirst : null,
       latestFirst,
       firstPrice,
-      firstSpot ? spotAssessment() : assessPerpLeg(1),
+      firstFunding,
     ),
     second: buildLeg(
       secondSpot,
       postEntry ? entrySecond : null,
       latestSecond,
       secondPrice,
-      secondSpot ? spotAssessment() : assessPerpLeg(2),
+      secondFunding,
     ),
     latestTime: postEntry ? latestRow.time : null,
     fundingWindowStartTime: window?.start ?? null,
     fundingWindowEndTime: window?.end ?? null,
+    holding: holdingMetrics({
+      rows, trade, entryOpenTime, window, latestRow: postEntry ? latestRow : null,
+      spots: [firstSpot, secondSpot], inverse: inverseFundingLegs,
+      funding: [firstFunding, secondFunding], completedEnd,
+    }),
   };
 }

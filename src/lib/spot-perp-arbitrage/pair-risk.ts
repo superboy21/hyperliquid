@@ -38,6 +38,44 @@ const YEAR_MS = 365 * DAILY_INTERVAL_MS;
 const VAR_95_QUANTILE = 0.05;
 const VAR_99_QUANTILE = 0.01;
 
+export interface PairReturnRow {
+  first: number;
+  second: number;
+  start: number;
+  end: number;
+  /** Ending price index in the normalized input, not the compressed return array. */
+  index: number;
+}
+
+/**
+ * Shared sampling rule for regressions, risk and hedge validation. Input is
+ * normalized and either already closed or bounded here by the snapshot time.
+ * Overflow stays visible so volatility can reject it rather than understating risk.
+ */
+export function adjacentPairReturns(
+  cleaned: readonly AlignedPairClose[],
+  intervalMs: number,
+  asOfMs?: number,
+): PairReturnRow[] {
+  const rows: PairReturnRow[] = [];
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) return rows;
+  if (asOfMs !== undefined && !Number.isFinite(asOfMs)) return rows;
+  for (let index = 1; index < cleaned.length; index++) {
+    const previous = cleaned[index - 1];
+    const current = cleaned[index];
+    if (asOfMs !== undefined && current.closeTime + intervalMs > asOfMs) break;
+    if (current.closeTime - previous.closeTime !== intervalMs) continue;
+    rows.push({
+      first: current.firstClose / previous.firstClose - 1,
+      second: current.secondClose / previous.secondClose - 1,
+      start: previous.closeTime,
+      end: current.closeTime,
+      index,
+    });
+  }
+  return rows;
+}
+
 /**
  * Historical lower-tail daily value-at-risk for a two-leg pair, as a positive
  * loss magnitude percent.
@@ -87,30 +125,19 @@ export function estimateSimpleReturnRegression(
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) return unavailable("invalid-interval");
 
   const cleaned = normalizeAlignedPairCloses(points);
-  const secondReturns: number[] = [];
-  const firstReturns: number[] = [];
-  for (let index = 1; index < cleaned.length; index += 1) {
-    const previous = cleaned[index - 1];
-    const current = cleaned[index];
-    if (current.closeTime - previous.closeTime !== intervalMs) continue;
-    const secondReturn = current.secondClose / previous.secondClose - 1;
-    const firstReturn = current.firstClose / previous.firstClose - 1;
-    if (!Number.isFinite(secondReturn) || !Number.isFinite(firstReturn)) continue;
-    secondReturns.push(secondReturn);
-    firstReturns.push(firstReturn);
-  }
-
-  const returnCount = secondReturns.length;
+  const rows = adjacentPairReturns(cleaned, intervalMs)
+    .filter(({ first, second }) => Number.isFinite(first) && Number.isFinite(second));
+  const returnCount = rows.length;
   if (returnCount < MIN_RETURN_COUNT) return unavailable("insufficient-returns");
-
-  const meanSecond = secondReturns.reduce((sum, value) => sum + value, 0) / returnCount;
-  const meanFirst = firstReturns.reduce((sum, value) => sum + value, 0) / returnCount;
+  if (rows.every((row) => row.second === rows[0].second)) return unavailable("zero-variance-second-return");
+  const meanSecond = rows.reduce((sum, row) => sum + row.second, 0) / returnCount;
+  const meanFirst = rows.reduce((sum, row) => sum + row.first, 0) / returnCount;
   let varianceSecond = 0;
   let covariance = 0;
-  for (let index = 0; index < returnCount; index += 1) {
-    const deltaSecond = secondReturns[index] - meanSecond;
+  for (const { first, second } of rows) {
+    const deltaSecond = second - meanSecond;
     varianceSecond += deltaSecond * deltaSecond;
-    covariance += deltaSecond * (firstReturns[index] - meanFirst);
+    covariance += deltaSecond * (first - meanFirst);
   }
   if (!Number.isFinite(varianceSecond) || varianceSecond <= 0) {
     return unavailable("zero-variance-second-return");
@@ -124,12 +151,12 @@ export function estimateSimpleReturnRegression(
 
   let sse = 0;
   let total = 0;
-  for (let index = 0; index < returnCount; index += 1) {
-    const fitted = intercept + beta * secondReturns[index];
-    sse += (firstReturns[index] - fitted) ** 2;
-    total += (firstReturns[index] - meanFirst) ** 2;
+  for (const { first, second } of rows) {
+    const fitted = intercept + beta * second;
+    sse += (first - fitted) ** 2;
+    total += (first - meanFirst) ** 2;
   }
-  const rSquared = total === 0 ? null : 1 - sse / total;
+  const rSquared = total === 0 || rows.every((row) => row.first === rows[0].first) ? null : 1 - sse / total;
   return available({ beta, intercept, rSquared, returnCount });
 }
 
@@ -188,35 +215,23 @@ export function estimateDailyPairVaR(
   const netReturns: number[] = [];
 
   if (daily && validAsOf && validBeta) {
-    const hedge = beta as number;
     const cleaned = normalizeAlignedPairCloses(points);
-    for (let index = 1; index < cleaned.length; index += 1) {
-      const previous = cleaned[index - 1];
-      const current = cleaned[index];
-      if (current.closeTime - previous.closeTime !== DAILY_INTERVAL_MS) continue;
-      // Both candles must be fully closed by asOfMs. A candle is complete once
-      // its open plus one day is reached, so a bar ending exactly at asOfMs
-      // counts and an in-progress current bar is excluded.
-      if (previous.closeTime + DAILY_INTERVAL_MS > asOfMs) continue;
-      if (current.closeTime + DAILY_INTERVAL_MS > asOfMs) continue;
-      const firstReturn = current.firstClose / previous.firstClose - 1;
-      const secondReturn = current.secondClose / previous.secondClose - 1;
-      if (!Number.isFinite(firstReturn) || !Number.isFinite(secondReturn)) continue;
-      const netReturn = firstReturn - hedge * secondReturn;
+    for (const { first, second } of adjacentPairReturns(cleaned, intervalMs, asOfMs)) {
+      const netReturn = first - beta * second;
       if (!Number.isFinite(netReturn)) continue;
       netReturns.push(netReturn);
     }
   }
 
   const sampleCount = netReturns.length;
+  netReturns.sort((a, b) => a - b);
   const gate = (minimum: number, quantile: number): StatResult<number> => {
     if (!daily) return unavailable("daily-interval-required");
     if (!validAsOf) return unavailable("invalid-as-of");
     if (!validBeta) return unavailable("invalid-beta");
     if (sampleCount < minimum) return unavailable("insufficient-daily-returns");
-    const sorted = [...netReturns].sort((a, b) => a - b);
-    const index = Math.floor((sorted.length - 1) * quantile);
-    const quantileValue = sorted[index];
+    const index = Math.floor((sampleCount - 1) * quantile);
+    const quantileValue = netReturns[index];
     return available(Math.max(0, -quantileValue) * 100);
   };
 
@@ -256,17 +271,9 @@ export function estimatePairHistoricalVolatility(
   const hedge = beta as number;
   const cleaned = normalizeAlignedPairCloses(points);
   const returns: number[] = [];
-  for (let index = 1; index < cleaned.length; index += 1) {
-    const previous = cleaned[index - 1];
-    const current = cleaned[index];
-    if (current.closeTime - previous.closeTime !== intervalMs) continue;
-    // closeTime is the candle OPEN time; the transition is usable only after
-    // both bars have completed. Equality is the exact close boundary.
-    if (previous.closeTime + intervalMs > asOfMs! || current.closeTime + intervalMs > asOfMs!) continue;
-    const firstReturn = current.firstClose / previous.firstClose - 1;
-    const secondReturn = current.secondClose / previous.secondClose - 1;
-    const proxyReturn = firstReturn - hedge * secondReturn;
-    if (!Number.isFinite(firstReturn) || !Number.isFinite(secondReturn) || !Number.isFinite(proxyReturn)) {
+  for (const { first, second } of adjacentPairReturns(cleaned, intervalMs, asOfMs)) {
+    const proxyReturn = first - hedge * second;
+    if (!Number.isFinite(proxyReturn)) {
       return { sampleCount: returns.length, annualizedPercent: unavailable("non-finite-volatility") };
     }
     returns.push(proxyReturn);

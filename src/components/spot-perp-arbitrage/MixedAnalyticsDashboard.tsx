@@ -18,13 +18,15 @@ import type { PairAnalysis, PairModelEstimate, StatResult } from "@/lib/spot-per
 import type { DailyPairVaR, PairHistoricalVolatility, SimpleReturnRegression } from "@/lib/spot-perp-arbitrage/pair-risk";
 import type { PairTradeSeries } from "@/lib/spot-perp-arbitrage/pair-trade";
 import { postEntryPairFundingAnalytics } from "@/lib/spot-perp-arbitrage/analytics";
-import { calculatePairLegReturns, type PairLegReturn } from "@/lib/spot-perp-arbitrage/pair-leg-returns";
+import { calculatePairLegReturns, fundingPaybackDays, type PairLegReturn, type PairHoldingMetrics } from "@/lib/spot-perp-arbitrage/pair-leg-returns";
+import type { PairDiagnosticsMetrics } from "@/lib/spot-perp-arbitrage/pair-diagnostics";
 import { pairTradeUnavailableReason, pairBetaModeLabel, type PairBetaMode } from "./CombinationWeightControls";
 
 interface Props {
   result: MixedCombinationResult | SpotSpotCombinationResult | ComboCandleResult;
   /** The same pair-statistics result rendered by the chart. Used by the OLS view. */
   pairAnalysis?: PairAnalysis | null;
+  diagnosticsMetrics?: PairDiagnosticsMetrics | null;
   /** The same pair-trade scenario rendered by the chart. Used by the pair-trade view. */
   pairTrade?: PairTradeSeries | null;
   /** Honest reason copy when the scenario cannot be built (null when available). */
@@ -47,6 +49,8 @@ interface Props {
   /** Whether the entry candle was explicitly selected rather than defaulted to the first preset candle. */
   pairTradeEntryCustom?: boolean;
   pairTradeEntryCloseTime?: number | null;
+  /** Time of the price snapshot, not the wall clock at the last zoom or render. */
+  asOfMs?: number;
   pairViewport?: ChartTimeSelection | null;
   /**
    * The full current preset result before the chart's viewport crop. Per-leg
@@ -385,9 +389,15 @@ function PlainDashboard({ result, range, initialTailTrim, exactSelection, weight
   );
 }
 
-function OlsDiagnostics({ result, pairAnalysis, olsModel, simpleReturnRegression, dailyVar, riskBeta, range, exactSelection, weights, timeZone }: {
+function OlsDiagnostics({ result, pairAnalysis, diagnosticsMetrics, olsModel, simpleReturnRegression, dailyVar, riskBeta, range, exactSelection, weights, timeZone, fitWindowMode, fitWindowStart, fitWindowEnd, fitWindowCount, fitWindowUnavailable }: {
   result: Props["result"];
   pairAnalysis: PairAnalysis | null | undefined;
+  diagnosticsMetrics: Props["diagnosticsMetrics"];
+  fitWindowMode: string;
+  fitWindowStart: string | null;
+  fitWindowEnd: string | null;
+  fitWindowCount: number;
+  fitWindowUnavailable: string | null;
   olsModel: StatResult<PairModelEstimate> | null | undefined;
   simpleReturnRegression: StatResult<SimpleReturnRegression> | null | undefined;
   dailyVar: DailyPairVaR | null | undefined;
@@ -406,16 +416,17 @@ function OlsDiagnostics({ result, pairAnalysis, olsModel, simpleReturnRegression
   // The OLS view always uses its own automatic full-preset fit, so the applied β
   // mode is always "auto" here and no separate custom-β entry is shown.
   const groupedCards = groupedDiagnosticCards({
-    pairAnalysis, olsModel, simpleReturnRegression, dailyVar, riskBeta,
+    pairAnalysis, diagnosticsMetrics, olsModel, simpleReturnRegression, dailyVar,
     appliedBeta: null, appliedBetaMode: "auto", varScope: "full-preset",
   });
 
   return <section className="rounded-lg border border-violet-500/25 bg-gray-800 p-4" aria-labelledby="mixed-analytics-title">
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h3 id="mixed-analytics-title" className="text-sm font-semibold text-white">{exactSelection ? "精确区间" : "当前预设范围"} · 配对诊断</h3>{exactSelection && <p className="mt-1 font-mono text-xs text-violet-200">{timeZone}：{formatChartTimeSelection(exactSelection, timeZone)}</p>}<p className="mt-1 text-xs text-gray-500">默认模型：ln(腿1)=α+β·ln(腿2)+ε</p></div><span className={`w-fit rounded-full border px-2 py-1 text-[11px] ${pairAnalysis ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-gray-700 bg-gray-900 text-gray-500"}`}>{pairAnalysis ? "统计结果已载入" : pairAnalysis === undefined ? "统计计算中" : "统计结果不可用"}</span></div>
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h3 id="mixed-analytics-title" className="text-sm font-semibold text-white">当前预设范围 · 配对诊断</h3>{exactSelection && <p className="mt-1 font-mono text-xs text-violet-200">可见区间 {timeZone}：{formatChartTimeSelection(exactSelection, timeZone)}</p>}<p className="mt-1 text-xs text-gray-500">模型拟合使用完整预设；当前偏离与 Z 取可见末点。</p></div><span className={`w-fit rounded-full border px-2 py-1 text-[11px] ${pairAnalysis ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-gray-700 bg-gray-900 text-gray-500"}`}>{pairAnalysis ? "统计结果已载入" : pairAnalysis === undefined ? "统计计算中" : "统计结果不可用"}</span></div>
+    <ScopeStrip mode={fitWindowMode} start={fitWindowStart} end={fitWindowEnd} count={fitWindowCount} unavailable={fitWindowUnavailable} interval={result.interval} timeZone={timeZone} beta={riskBeta} />
     <GroupedDiagnosticCards cards={groupedCards} />
     <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700 bg-gray-900/65 p-3"><p className="text-[11px] text-gray-500">{card.label}</p><p className={`mt-1 font-mono text-sm font-semibold ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] leading-4 text-gray-600">{card.note}</p></div>)}</div>
     <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">资金费率与流动性</h4><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{liquidityCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label}</p><p className="mt-1 font-mono text-sm text-gray-300">{card.value}</p><p className="mt-1 text-[10px] text-gray-600">{card.note}</p></div>)}</div></div>
-    <aside className="mt-3 rounded border border-violet-500/15 bg-gray-900/50 px-3 py-2.5 text-[11px] leading-5 text-gray-500"><p className="font-medium text-gray-400">口径说明</p><p>全预设范围一次拟合，历史残差包含全样本参数，不构成无前视交易回测。</p><p>ADF(0) 仅报告通过/未通过5%近似阈值；它不是交易信号。半衰期仅在通过5%近似阈值时显示。资金费率按 1:β 权重构成历史统计指标，非无权重市场报价，也不代表固定数量仓位的精确 carry；成交额是未按 β 加权的原始市场观测。它们均不计入 PnL 曲线。</p><p>对数价格 R² 衡量两腿价格水平的同步程度；简单收益率 R² 衡量按所选 K 线周期逐根收益的同步程度，两者含意与时框不同。日线 VaR 使用完整预设范围的 UTC 日线，与图表视窗无关。{VAR_METHOD_NOTE}</p></aside>
+    <DiagnosticMethodology />
   </section>;
 }
 
@@ -438,8 +449,8 @@ function pairDiagnosticCards(pairAnalysis: PairAnalysis | null | undefined, appl
   // card so the OLS view and pair-trade view present the same labels; only the
   // remaining per-view diagnostics stay here.
   const coreCards = [
-    { label: "当前残差 ε", value: decimal(latest?.residual ?? null, 6), note: `模型偏离 ${signedPercent(latest?.modelDeviationPercent ?? null)}${appliedBetaNote}`, tone: "text-violet-200" },
-    { label: "当前 Rolling Z", value: decimal(latest?.zScore ?? null, 2), note: "以统计接口提供的滚动窗口计算", tone: "text-cyan-300" },
+    { label: "当前模型偏离", value: signedPercent(latest?.modelDeviationPercent ?? null), note: `可见末点${appliedBetaNote}`, tone: "text-violet-200" },
+    { label: "当前 Rolling Z", value: decimal(latest?.zScore ?? null, 2), note: "可见末点 · 最近 60 根，至少 20 根连续 K 线", tone: "text-cyan-300" },
     { label: "ADF(0) 近似", value: stationarityPassed === null ? "--" : stationarityPassed ? "通过5%近似阈值" : "未通过5%近似阈值", note: adf === null ? "统计量不可用" : `ADF(0) ${decimal(adf, 3)}`, tone: stationarityPassed ? "text-emerald-300" : stationarityPassed === false ? "text-amber-300" : "text-gray-500" },
     ...(stationarityPassed === true ? [{ label: "半衰期", value: halfLife === null ? "--" : `${decimal(halfLife, 1)} 根`, note: "仅在通过5%近似阈值时展示", tone: "text-sky-300" }] : []),
     { label: "剩余 BTC Beta", value: decimal(remainingBtcBeta, 4), note: `组合残余的 BTC 暴露 · R² ${decimal(btcBetaRSquared, 3)}`, tone: "text-rose-300" },
@@ -453,13 +464,6 @@ function pairDiagnosticCards(pairAnalysis: PairAnalysis | null | undefined, appl
 
 /** Historical VaR methodology, shared verbatim by both views. */
 const VAR_METHOD_NOTE = "收益代理 = (r1 − β×r2)/1，以腿1名义本金为基准；UTC 日线收盘到收盘 · 不含费用/资金费率 · 历史分位数，不是最大亏损。";
-const VAR_GLOBAL_NOTE = "取自完整预设范围的 UTC 日线，使用当前生效 β，独立于拟合窗口与图表视窗。";
-/**
- * The VaR return series resets a 1:β notional ratio on every historical day, so
- * it is a daily ratio proxy rather than the fixed-token pair-trade scenario.
- */
-const VAR_DAILY_RESET_NOTE = "每个历史日重设腿1:腿2 = 1:β 名义暴露，未计调仓成本；与固定数量配对交易的 PnL 口径不同。";
-const VAR_DENOM_NOTE = "分母为腿1参考名义本金（腿1=1），不是两腿总名义本金、账户保证金或权益。";
 /**
  * Both percentiles need at least this many completed UTC daily returns. Below it
  * the value is unavailable (`--`); at 250 the low-sample warning is dropped,
@@ -467,7 +471,6 @@ const VAR_DENOM_NOTE = "分母为腿1参考名义本金（腿1=1），不是两�
  */
 const VAR_MIN_DAILY_SAMPLES = 100;
 const VAR99_LOW_SAMPLE_CEILING = 250;
-const VAR99_LOW_SAMPLE_WARN = "恰好 100 个样本时，VaR 99% 等于样本内最差一日；低样本估计不稳定，也不代表未来最大亏损。";
 
 interface GroupedValue {
   label: string;
@@ -498,19 +501,19 @@ function autoOlsModel(pairAnalysis: PairAnalysis | null | undefined, olsModel: S
 
 function groupedDiagnosticCards({
   pairAnalysis,
+  diagnosticsMetrics,
   olsModel,
   simpleReturnRegression,
   dailyVar,
-  riskBeta,
   appliedBeta,
   appliedBetaMode,
   varScope = "full-preset",
 }: {
   pairAnalysis: PairAnalysis | null | undefined;
+  diagnosticsMetrics: Props["diagnosticsMetrics"];
   olsModel: StatResult<PairModelEstimate> | null | undefined;
   simpleReturnRegression: StatResult<SimpleReturnRegression> | null | undefined;
   dailyVar: DailyPairVaR | null | undefined;
-  riskBeta: number | null | undefined;
   appliedBeta: number | null;
   appliedBetaMode: PairBetaMode;
   varScope?: "full-preset" | "fit-window";
@@ -522,41 +525,44 @@ function groupedDiagnosticCards({
   const sampleCount = dailyVar?.sampleCount ?? 0;
   const var95Available = Boolean(dailyVar?.var95.available && dailyVar.var95.value !== null);
   const var99Available = Boolean(dailyVar?.var99.available && dailyVar.var99.value !== null);
-  // VaR99 is available but still below the stable ceiling: show a visible
-  // low-sample warning on the value itself, not just in the hint/aside.
-  const var99LowSample = var99Available && sampleCount >= VAR_MIN_DAILY_SAMPLES && sampleCount < VAR99_LOW_SAMPLE_CEILING;
 
   const varValues: GroupedValue[] = [
     {
       label: "VaR 95%（单日）",
       value: var95Available ? `${dailyVar!.var95.value!.toFixed(2)}%` : "--",
+      warn: var95Available && sampleCount < VAR99_LOW_SAMPLE_CEILING ? "日收益样本较少，尾部估计不稳定，不代表未来最大亏损。" : undefined,
       tone: "text-violet-200",
     },
-    {
+    ...(sampleCount >= VAR99_LOW_SAMPLE_CEILING ? [{
       label: "VaR 99%（单日）",
       value: var99Available ? `${dailyVar!.var99.value!.toFixed(2)}%` : "--",
-      warn: var99LowSample ? VAR99_LOW_SAMPLE_WARN : undefined,
+      tone: "text-violet-200",
+    }] : []),
+    {
+      label: "ES 95%（单日损失）",
+      value: diagnosticsMetrics?.es95Percent == null ? "--" : `${diagnosticsMetrics.es95Percent.toFixed(2)}%`,
+      sub: `尾部 ${diagnosticsMetrics?.tailCount ?? 0} 个日收益`,
       tone: "text-violet-200",
     },
   ];
   const varCard: GroupedCard = {
     title: "历史日线 VaR（占腿1名义本金 %）",
     values: varValues,
-    hint: `样本门槛：VaR 95% 与 VaR 99% 均需至少 ${VAR_MIN_DAILY_SAMPLES} 个完成的 UTC 日收益。使用 β = ${decimal(riskBeta ?? null, 4)}（-- 表示不可用）。${VAR_DAILY_RESET_NOTE}${VAR_DENOM_NOTE}${intervalLimited ? "当前图表周期不是 1d，日线 VaR 不可用；请切换到 1d 日线查看。" : `${sampleCount} 个日收益样本 · ${varScope === "fit-window" ? "仅取所选拟合窗口内的 UTC 日线收盘到收盘收益；不随图表视窗或入场变化。" : VAR_GLOBAL_NOTE}`}${VAR_METHOD_NOTE}`,
+    hint: intervalLimited ? "仅支持日线；请切换到 1d。" : `${sampleCount} 个 UTC 日收益 · ${varScope === "fit-window" ? "拟合窗口" : "完整预设"}${sampleCount < VAR_MIN_DAILY_SAMPLES ? " · 样本不足" : sampleCount < VAR99_LOW_SAMPLE_CEILING ? " · VaR 99% 样本不足" : ""}`,
   };
 
   const betaValues: GroupedValue[] = [
     {
       label: "OLS β（对数价格 · 自动拟合）",
       value: decimal(autoModel?.beta ?? null, 6),
-      sub: autoModel ? `${autoModel.count} 个拟合样本 · α ${decimal(autoModel.alpha, 6)}` : "自动拟合样本不足，未提供 OLS β",
+      sub: autoModel ? `${autoModel.count} 个拟合样本` : "自动拟合样本不足，未提供 OLS β",
       tone: "text-fuchsia-300",
     },
     {
       label: "滚动 β 相对离散度",
       // Always a percent: coefficientOfVariation (σ/|mean|) is a ratio, so 1.2 → 120%.
       value: betaDispersion === null ? "--" : `${(betaDispersion * 100).toFixed(2)}%`,
-      sub: "越低表示对冲比例越稳定 · OLS 视图全预设范围 / 配对交易视图当前可视窗口",
+      sub: "越低表示对冲比例越稳定 · 拟合窗口",
       tone: "text-indigo-300",
     },
   ];
@@ -591,6 +597,11 @@ function groupedDiagnosticCards({
         tone: "text-emerald-200",
       },
       {
+        label: "简单收益率拟合 β",
+        value: decimal(simpleModel?.beta ?? null, 4),
+        tone: "text-emerald-200",
+      },
+      {
         label: "简单收益率回归截距 α（每根 K 线）",
         value: signedPercent(simpleModel ? simpleModel.intercept * 100 : null, 6),
         sub: "腿2 收益率为 0 时，模型估计的腿1 收益率。使用收益率回归 β，不随交易配比变化。",
@@ -599,7 +610,26 @@ function groupedDiagnosticCards({
     ],
   };
 
-  return [varCard, betaCard, regressionCard];
+  const m = diagnosticsMetrics;
+  const metric = (label: string, value: number | null | undefined, percent = true, digits = percent ? 2 : 4): GroupedValue => ({
+    label, value: percent ? signedPercent(value ?? null, digits) : decimal(value ?? null, digits), tone: "text-cyan-200",
+  });
+  const extra: GroupedCard[] = [
+    { title: "对冲有效性与价格漂移", values: [
+      metric("对冲有效性（方差降低）", m?.hePercent),
+      metric("价格漂移（每根 K 线）", m?.driftPercent, true, 6),
+      metric("年化漂移（365 天简单折算）", m?.annualDriftPercent),
+      metric("极端行情 · BTC 最差 10% 对冲有效性", m?.tailHePercent),
+    ], hint: `收益样本 ${m?.returnCount ?? 0} · BTC 匹配 ${m?.btcCount ?? 0} · 尾部 ${m?.btcTailCount ?? 0}` },
+    { title: "样本外与滚动稳定性", values: [
+      metric("样本外对冲有效性", m?.oosHePercent),
+      metric("训练期 β", m?.oosBeta, false),
+      metric("滚动收益率 R²（60 根）", m?.rollingR2, false),
+      metric("滚动价格 OLS β（60 点）", m?.rollingBeta, false),
+      metric("滚动 β 相对全窗口变化", m?.betaShiftPercent),
+    ], hint: `训练价格 ${m?.trainCount ?? 0} · 验证收益 ${m?.validationCount ?? 0}；按时间 70/30 分割，β 在训练期确定。${appliedBetaMode === "one" || appliedBetaMode === "custom" ? "固定或手选 β 若依据全样本选择，则验证并非独立。" : ""}` },
+  ];
+  return [varCard, betaCard, regressionCard, ...extra];
 }
 
 function GroupedDiagnosticCards({ cards }: { cards: GroupedCard[] }) {
@@ -630,6 +660,64 @@ function GroupedDiagnosticCards({ cards }: { cards: GroupedCard[] }) {
       ))}
     </div>
   );
+}
+
+function ScopeStrip({ mode, start, end, count, unavailable, interval, timeZone, beta }: { mode: string; start: string | null; end: string | null; count: number; unavailable: string | null; interval: string | undefined; timeZone: ChartTimeZone; beta: number | null | undefined }) {
+  const modeLabel: Record<string, string> = { all: "全部", "7d": "近 7 天", "30d": "近 30 天", "90d": "近 90 天", custom: "自定义" };
+  return <div aria-label="诊断范围" className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-violet-400/20 bg-violet-950/20 px-3 py-2 text-[11px] text-violet-200">
+    <span className="font-semibold">已收盘 K 线 · {modeLabel[mode] ?? "未指定"}</span><span>周期 {interval ?? "--"}</span><span className="font-mono">{timeZone}：{start ?? "--"} → {end ?? "--"}</span><span>{count} 个匹配价格</span><span>应用 β {decimal(beta ?? null, 4)}</span><span className="text-gray-400">每期重设 1:β · 腿1名义本金</span><span className="text-gray-400">拟合不随缩放变化</span>
+    {unavailable && <span className="w-full text-amber-300" role="status">{unavailable}</span>}
+  </div>;
+}
+
+function DiagnosticMethodology({ pairTrade = false }: { pairTrade?: boolean }) {
+  return <details className="mt-3 rounded border border-violet-500/20 bg-gray-900/50 px-3 py-2 text-xs leading-5 text-gray-400">
+    <summary className="cursor-pointer text-violet-200">口径说明{pairTrade ? " · 样本内情景，非回测" : ""}</summary>
+    <p>对冲有效性 = [1 − 方差(r1 − 应用 β×r2) / 方差(r1)] × 100%，至少 30 个收益；价格漂移为每根组合收益均值，年化按 365 天简单折算。应用 β 用于风险与交易，自动对数价格 OLS β 和收益率拟合 β 分别展示，不一定相同。</p>
+    <p>按时间 70/30 划分，训练 β 冻结后验证；至少 30 个训练收益及 20 个测试收益。固定或手选 β 若依据全样本选择，验证并非独立。滚动收益率 R² 使用最近 60 个连续收益，滚动价格 β 使用最近 60 个连续价格；当前 Z 最多 60 点、至少 20 点。极端行情选匹配 BTC 最差 10% 收益，至少 10 个尾部样本。</p>
+    <p>{VAR_METHOD_NOTE} VaR 95% 和 ES 95% 至少 100 个日收益，VaR 99% 至少 250 个；ES 是最差 5% 日收益的平均损失。波动率为样本标准差，按 K 线周期及 365 天年化。历史估计不代表未来最大亏损。</p>
+    <p>ADF(0) 不是交易信号，半衰期仅在通过 5% 近似阈值时显示。拟合可能包含前视信息；固定数量持仓与每期重设的风险代理不同。</p>
+    {pairTrade && <p>价格 PnL 曲线不含资金费率、手续费与滑点。币本位固定美元面值合约按面值与费率计算资金收益；代理价格标记为估算。历史年化不是未来收益预测。</p>}
+  </details>;
+}
+
+export function holdingPaybackLabel(cost: string, holding: PairHoldingMetrics | null | undefined): string {
+  const trimmed = cost.trim();
+  if (!trimmed || !holding || holding.coveredDays === 0) return "--";
+  const amount = Number(trimmed);
+  if (!Number.isFinite(amount) || amount < 0) return "--";
+  const mean = holding.meanDailyFundingPercent;
+  if (mean === null || !Number.isFinite(mean)) return "--";
+  if (mean <= 0) return "无法回收";
+  const days = fundingPaybackDays(mean, amount);
+  return days === null ? "--" : `${days.toFixed(2)} 天`;
+}
+
+function HoldingSummary({ holding }: { holding: PairHoldingMetrics | null | undefined }) {
+  const [cost, setCost] = useState("");
+  const invalidCost = cost.trim() !== "" && (!Number.isFinite(Number(cost)) || Number(cost) < 0);
+  const hasCoverage = (holding?.coveredDays ?? 0) > 0;
+  const percent = (value: number | null | undefined, digits = 2) => value == null ? "--" : `${value.toFixed(digits)}%`;
+  const items = [
+    ["价格最大回撤", percent(holding?.priceMddPercent)],
+    ["含资金最大回撤", percent(holding?.combinedMddPercent)],
+    ["资金正收益日占比", percent(hasCoverage ? holding?.positiveDayPercent : null)],
+    ["日均资金收益", percent(hasCoverage ? holding?.meanDailyFundingPercent : null, 6)],
+    ["日资金收益中位数", percent(hasCoverage ? holding?.medianDailyFundingPercent : null, 6)],
+    ["最长连续负资金收益天数", hasCoverage && holding?.longestNegativeDays != null ? `${holding.longestNegativeDays} 天` : "--"],
+    ["有效 β", decimal(holding?.effectiveBeta ?? null, 4)],
+    ["成本回收期", holdingPaybackLabel(cost, holding)],
+  ];
+  return <section className="mt-3 rounded-md border border-cyan-500/20 bg-gray-900/45 p-3" aria-label="持仓表现">
+    <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="text-xs font-semibold text-cyan-200">持仓表现 · 入场至可见末点</h4><span className="text-[11px] text-gray-400">固定数量 · 腿1入场本金为基准 · 费用前</span></div>
+    <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">{items.map(([label, value]) => <div key={label}><p className="text-[10px] text-gray-400">{label}</p><p className="mt-1 font-mono text-sm text-gray-100">{value}</p></div>)}</div>
+    <p className="mt-2 text-[11px] text-gray-400">完整 UTC 持仓日覆盖 {holding?.coveredDays ?? 0}/{holding?.totalDays ?? 0}；每个非现货腿均需有结算，缺失不按零计算。</p>
+    {holding && holding.coveredDays < holding.totalDays && <p className="mt-1 text-[11px] text-amber-300" role="status">资金数据覆盖不完整，日度结果仅基于有覆盖的日期。</p>}
+    <p className="mt-1 text-[11px] text-gray-400">回撤按各 K 线收盘价（含最新可见末点）相对峰值计算，不含盘中波动；含资金回撤合计两腿价格及净资金收益，均以腿1入场本金为分母。</p>
+    <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-300">双腿合计往返成本（腿1入场本金 %）
+      <input type="text" inputMode="decimal" value={cost} onChange={(event) => setCost(event.target.value)} placeholder="未填写" aria-invalid={invalidCost} aria-describedby="holding-cost-help" className="w-28 rounded border border-gray-600 bg-gray-950 px-2 py-1 text-gray-100 focus:border-cyan-400 focus:outline-none" />
+    </label><p id="holding-cost-help" className={`mt-1 text-[10px] ${invalidCost ? "text-amber-300" : "text-gray-500"}`}>{invalidCost ? "请输入不小于 0 的有效数字。" : "自行合计双腿手续费与滑点；日均资金收益不为正时无法回收，不代表未来收益。"}</p>
+  </section>;
 }
 
 function marketCards(result: Props["result"], marketAnalytics: { kind: "mixed"; data: ReturnType<typeof visibleDashboardAnalytics>["dashboard"] } | { kind: "pair"; data: ReturnType<typeof visiblePairDashboardAnalytics>["dashboard"] }, weights: CombinationWeights, fundingUnavailable = false) {
@@ -1027,12 +1115,14 @@ function combinedPnlCard(
   };
 }
 
-function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAnalysis, pairTrade, pairTradeReason, betaSource, olsModel, simpleReturnRegression, dailyVar, pairHistoricalVolatility, riskBeta, entryCustom, entryCloseTime, pairViewport, range, weights, timeZone, fitWindowMode, fitWindowStart, fitWindowEnd, fitWindowCount, fitWindowUnavailable, pairTradeLookahead }: {
+function PairTradeDiagnostics({ result, sourceResult, asOfMs, inverseFundingLegs, pairAnalysis, diagnosticsMetrics, pairTrade, pairTradeReason, betaSource, olsModel, simpleReturnRegression, dailyVar, pairHistoricalVolatility, riskBeta, entryCustom, entryCloseTime, pairViewport, range, weights, timeZone, fitWindowMode, fitWindowStart, fitWindowEnd, fitWindowCount, fitWindowUnavailable, pairTradeLookahead }: {
+  asOfMs?: number;
   result: Props["result"];
   /** Uncropped preset series used for per-leg entry-to-now returns. */
   sourceResult: Props["pairTradeSourceResult"];
   inverseFundingLegs: Props["inverseFundingLegs"];
   pairAnalysis: PairAnalysis | null | undefined;
+  diagnosticsMetrics: Props["diagnosticsMetrics"];
   pairTrade: PairTradeSeries | null | undefined;
   pairTradeReason: string | null | undefined;
   betaSource: PairBetaMode;
@@ -1062,11 +1152,10 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
   const { coreCards, model } = pairDiagnosticCards(pairAnalysis, betaSource);
   const pairTradeFundingUnavailable = pairTrade == null || !Number.isFinite(pairTrade.beta) || pairTrade.beta <= 0;
   const { cards: liquidityCards, leg1, leg2 } = marketCards(result, marketAnalytics, weights, pairTradeFundingUnavailable);
-  const viewportPoints = pairTrade?.points.filter((point) => (
-    point.time > (pairTrade?.entryTime ?? Number.POSITIVE_INFINITY)
+  const latest = pairTrade?.points.findLast((point) => (
+    point.time > pairTrade.entryTime
     && (pairViewport === null || (point.time >= pairViewport.startTime && point.time <= pairViewport.endTime))
-  )) ?? [];
-  const latest = viewportPoints[viewportPoints.length - 1] ?? null;
+  )) ?? null;
   // The only latest candle we accept is a real, finite post-entry point. We pass
   // it explicitly and never hand `null` to the helper, so a "use the last
   // retained candle" fallback can never quietly substitute a full-preset price
@@ -1087,7 +1176,7 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
       : entryCloseTime === null
         ? "当前预设范围内未找到入场 K 线。"
         : postEntryFunding?.available
-          ? `${postEntryFunding.count} 个实际结算观测；覆盖起点 ${postEntryFunding.coverageStartTime === null ? "--" : formatChartDateTime(postEntryFunding.coverageStartTime, timeZone)}；统计窗口 ${postEntryFunding.windowStartTime === null ? "--" : formatChartDateTime(postEntryFunding.windowStartTime, timeZone)} → ${postEntryFunding.windowEndTime === null ? "--" : formatChartDateTime(postEntryFunding.windowEndTime, timeZone)}。这是年化费率差指标，不是收益、carry 或 PnL。`
+          ? `仅统计视窗内入场后的 ${postEntryFunding.count} 个结算观测；覆盖起点 ${postEntryFunding.coverageStartTime === null ? "--" : formatChartDateTime(postEntryFunding.coverageStartTime, timeZone)}；统计窗口 ${postEntryFunding.windowStartTime === null ? "--" : formatChartDateTime(postEntryFunding.windowStartTime, timeZone)} → ${postEntryFunding.windowEndTime === null ? "--" : formatChartDateTime(postEntryFunding.windowEndTime, timeZone)}。这是年化费率差指标，不是收益、carry 或 PnL。`
           : postEntryFunding?.reason === "no-post-entry-window"
             ? "当前可视窗口内入场后没有后续时间区间。"
             : "当前可视窗口没有足够的真实资金费率观测。";
@@ -1097,7 +1186,7 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
   // `latestTime` is always a real viewport candle, never `null`, so the helper
   // cannot fall back to the full-preset last candle.
   const legReturns = pairTrade && latestTime !== null
-    ? calculatePairLegReturns(sourceResult ?? result, pairTrade, latestTime, entryCloseTime, undefined, inverseFundingLegs)
+    ? calculatePairLegReturns(sourceResult ?? result, pairTrade, latestTime, entryCloseTime, asOfMs, inverseFundingLegs)
     : null;
   const firstLegReturn = legReturns?.first ?? null;
   const secondLegReturn = legReturns?.second ?? null;
@@ -1141,11 +1230,8 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
       hasPostEntryCandle,
     ),
   ] : [];
-  // Shared grouped diagnostics: the auto log-price OLS β/R² come from the
-  // fit-window automatic model, the simple-return regression from the fit-window
-  // series, and VaR / volatility from the selected fit window with the applied β.
   const groupedCards = groupedDiagnosticCards({
-    pairAnalysis, olsModel, simpleReturnRegression, dailyVar, riskBeta,
+    pairAnalysis, diagnosticsMetrics, olsModel, simpleReturnRegression, dailyVar,
     appliedBeta: pairTrade?.beta ?? null,
     appliedBetaMode: betaSource,
     varScope: "fit-window",
@@ -1166,12 +1252,12 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
   const volatilityCard: GroupedCard = {
     title: "历史年化组合波动率（占腿1名义本金 %）",
     values: [{ label: "年化波动率（%）", value: volatilityAvailable ? `${volatility!.value!.toFixed(2)}%` : "--", tone: volatilityAvailable ? "text-cyan-200" : "text-gray-500", sub: volatilityReason }],
-    hint: "所选拟合窗口内按样本标准差计算；收益代理 (r1 − β×r2)/1，以腿1名义本金为基准，按 365 天及当前 K 线周期年化。每期重设 1:β 名义暴露，不随图表视窗或入场变化；非固定数量情景 PnL，不含费用或资金费率。",
   };
   const pairGroupedCards = [...groupedCards, volatilityCard];
 
   return <section className="rounded-lg border border-violet-500/25 bg-gray-800 p-4" aria-labelledby="mixed-analytics-title">
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h3 id="mixed-analytics-title" className="text-sm font-semibold text-white">配对交易 · 诊断</h3><p className="mt-1 font-mono text-xs text-violet-200">可视范围：{pairViewport ? `${timeZone}：${formatChartTimeSelection(pairViewport, timeZone)}` : "当前预设全范围"}</p><p className="mt-1 text-xs text-gray-500">PnL、可视区诊断与入场使用当前预设范围及图表视窗；模型 β 固定来自拟合窗口。缩放不会改变 β 或入场，点击/键盘候选 K 线也不会改变视窗。拟合窗口晚于入场可能含前视信息。</p><p className="mt-1 font-mono text-[11px] text-cyan-200">拟合：{fitWindowMode} · {fitWindowStart ?? "--"} → {fitWindowEnd ?? "--"} · {fitWindowCount} 个匹配点</p>{fitWindowUnavailable && <p className="mt-1 text-xs text-amber-300" role="status">{fitWindowUnavailable}</p>}{pairTradeLookahead && <p className="mt-1 text-xs text-amber-300" role="status">拟合结束晚于入场：情景含前视信息，不是回测。</p>}</div><span className={`w-fit rounded-full border px-2 py-1 text-[11px] ${pairTrade ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-amber-500/40 bg-amber-500/10 text-amber-200"}`}>{pairTrade ? "情景可用" : "情景不可用"}</span></div>
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"><div><h3 id="mixed-analytics-title" className="text-sm font-semibold text-white">配对交易 · 诊断</h3><p className="mt-1 font-mono text-xs text-violet-200">可视范围：{pairViewport ? `${timeZone}：${formatChartTimeSelection(pairViewport, timeZone)}` : "当前预设全范围"}</p><p className="mt-1 text-xs text-gray-400">诊断固定于拟合窗口；当前偏离、Z 与持仓收益取可见末点。</p>{pairTradeLookahead && <p className="mt-1 text-xs text-amber-300" role="status">拟合结束晚于入场：情景含前视信息，不是回测。</p>}</div><span className={`w-fit rounded-full border px-2 py-1 text-[11px] ${pairTrade ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-amber-500/40 bg-amber-500/10 text-amber-200"}`}>{pairTrade ? "情景可用" : "情景不可用"}</span></div>
+    <ScopeStrip mode={fitWindowMode} start={fitWindowStart} end={fitWindowEnd} count={fitWindowCount} unavailable={fitWindowUnavailable} interval={result.interval} timeZone={timeZone} beta={pairTrade?.beta ?? riskBeta} />
     {pairTrade ? (
       <div className="mt-4 overflow-x-auto pb-1">
         {/* Always 3 columns × 2 rows; on narrow screens the block scrolls sideways instead of squeezing. */}
@@ -1180,18 +1266,19 @@ function PairTradeDiagnostics({ result, sourceResult, inverseFundingLegs, pairAn
     ) : (
       <p className="mt-3 rounded border border-amber-500/20 bg-amber-950/20 px-3 py-2 text-xs text-amber-200" role="status">{pairTradeUnavailableReason(pairTradeReason)}</p>
     )}
+    {pairTrade && <HoldingSummary holding={legReturns?.holding} />}
     <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">配对诊断</h4><GroupedDiagnosticCards cards={pairGroupedCards} /><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{coreCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label}</p><p className={`mt-1 font-mono text-sm ${card.tone}`}>{card.value}</p><p className="mt-1 text-[10px] text-gray-600">{card.note}</p></div>)}</div></div>
     <div className="mt-3 border-t border-gray-700/70 pt-3"><h4 className="text-xs font-medium text-gray-300">资金费率与流动性</h4><div className="mt-2 rounded-md border border-cyan-500/35 bg-cyan-950/20 p-3"><p className="text-xs font-semibold text-cyan-200">入场后 1:β 加权年化资金费率差</p><p className="mt-1 font-mono text-lg font-semibold text-cyan-100">{postEntryFundingValue}</p><p className="mt-1 text-[10px] leading-4 text-gray-400">{postEntryFundingReason}</p></div><div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">{liquidityCards.map((card) => <div key={card.label} className="rounded-md border border-gray-700/80 bg-gray-900/40 px-3 py-2"><p className="text-[10px] text-gray-500">{card.label.includes("历史资金费率") ? card.label.replace("历史", "视窗历史") : card.label}</p><p className="mt-1 font-mono text-sm text-gray-300">{card.value}</p><p className="mt-1 text-[10px] text-gray-600">当前可视窗口历史统计。{card.note}</p></div>)}</div></div>
-    <aside className="mt-3 rounded border border-amber-500/20 bg-gray-900/50 px-3 py-2.5 text-[11px] leading-5 text-gray-500"><p className="font-medium text-amber-300">样本内情景模拟{pairTradeLookahead ? "／含前视信息，非回测" : "／非回测"}</p><p>β 固定来自拟合窗口，PnL 曲线由完整显示预设范围的行情独立计算；<strong className="font-medium text-gray-400">PnL 曲线仍只含价格</strong>，不含资金费率、手续费与滑点。最新合并 PnL 卡片另取当前图表视窗内入场后的最后一根 K 线：其中价格收益就是该点曲线值，资金收益则是两腿实际资金金额之和（腿2 已含 β），两者相加得总收益；三项百分比统一以 10,000 报价币（当前界面 USDT）为基准折算，因此既不等于两腿百分比之和，也不是按两腿名义本金加权；该卡下方的资金费率年化同样以这 10,000 为基准，把两条腿各自的年化费率按本腿入场名义本金加权后相加（腿2 本金已含 β），与单腿卡片显示的年化口径一致。两只单腿收益卡片另行拆分价格收益、资金费率收益与两者之和，区间为入场收盘到同一根可视末根收盘/当前时刻，各自以本腿入场名义本金为分母；每项下方的 USDT 金额就是该百分比乘以本腿自己的入场名义本金（腿2 的名义本金已含 β，因此 β 体现在金额上、不再缩放百分比），金额随百分比同号着色并同样标注「估算」。线性合约资金部分按 Σ(多空符号 × 结算费率 × 结算价 / 入场价) 计：优先用结算 mark 价，缺失时以该结算所在本腿 K 线收盘价代理（精度受当前 K 线周期限制，并在卡片上标注「估算」）。币本位固定美元面值合约按 Σ(多空符号 × 结算费率) 计；币种资金费在同一结算价折算美元后等于美元面值 × 费率，不需要结算价格或 K 线代理。两者均为情景计算，不等于真实账户结算现金流。年化值按持有窗口真实时长折算，是历史折算而非未来收益预测。现货腿没有资金费率，按 0 计。只要读到该腿历史数据就按完整处理，入场后暂无结算即按 0 计；只有完全读不到资金费率历史才红字提示。入场默认是预设范围首根，也可独立指定；缩放只改变可视诊断和末根选取，不改变入场、拟合与各腿入场的价格基准。</p><p>残差、ADF、半衰期、滚动 β 与 BTC β 按当前可视窗口诊断；资金费率历史摘要也按当前视窗筛选。单独的入场后费率差为年化历史费率指标，不是收益或 PnL，与单腿卡片里的资金收益是两回事。</p><p>本组卡片口径：OLS β 与对数价格 R² 来自拟合窗口的自动回归，与当前应用 β 分开显示；简单收益率 R² 同样取自拟合窗口，但以每根 K 线简单收益率回归。VaR 与年化波动率使用所选拟合窗口及当前生效 β，不随图表视窗或入场变化。{VAR_METHOD_NOTE}</p></aside>
+    <DiagnosticMethodology pairTrade />
   </section>;
 }
 
-export default function MixedAnalyticsDashboard({ result, pairAnalysis, pairTrade = null, pairTradeReason = null, pairTradeBetaSource = "auto", olsModel = null, simpleReturnRegression = null, dailyVar = null, pairHistoricalVolatility = null, riskBeta = null, pairTradeEntryCustom = false, pairTradeEntryCloseTime = null, pairViewport = null, pairTradeSourceResult = null, inverseFundingLegs, fitWindowMode = "all", fitWindowStart = null, fitWindowEnd = null, fitWindowCount = 0, fitWindowUnavailable = null, pairTradeLookahead = false, view, range, initialTailTrim = 1, exactSelection = null, weights = DEFAULT_WEIGHTS, timeZone }: Props) {
+export default function MixedAnalyticsDashboard({ result, asOfMs, pairAnalysis, diagnosticsMetrics = null, pairTrade = null, pairTradeReason = null, pairTradeBetaSource = "auto", olsModel = null, simpleReturnRegression = null, dailyVar = null, pairHistoricalVolatility = null, riskBeta = null, pairTradeEntryCustom = false, pairTradeEntryCloseTime = null, pairViewport = null, pairTradeSourceResult = null, inverseFundingLegs, fitWindowMode = "all", fitWindowStart = null, fitWindowEnd = null, fitWindowCount = 0, fitWindowUnavailable = null, pairTradeLookahead = false, view, range, initialTailTrim = 1, exactSelection = null, weights = DEFAULT_WEIGHTS, timeZone }: Props) {
   if (view === "pair-trade") {
-    return <PairTradeDiagnostics result={result} sourceResult={pairTradeSourceResult} inverseFundingLegs={inverseFundingLegs} pairAnalysis={pairAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} betaSource={pairTradeBetaSource} olsModel={olsModel} simpleReturnRegression={simpleReturnRegression} dailyVar={dailyVar} pairHistoricalVolatility={pairHistoricalVolatility} riskBeta={riskBeta} entryCustom={pairTradeEntryCustom} entryCloseTime={pairTradeEntryCloseTime} pairViewport={pairViewport} range={range} weights={weights} timeZone={timeZone} fitWindowMode={fitWindowMode} fitWindowStart={fitWindowStart} fitWindowEnd={fitWindowEnd} fitWindowCount={fitWindowCount} fitWindowUnavailable={fitWindowUnavailable} pairTradeLookahead={pairTradeLookahead} />;
+    return <PairTradeDiagnostics result={result} asOfMs={asOfMs} sourceResult={pairTradeSourceResult} inverseFundingLegs={inverseFundingLegs} pairAnalysis={pairAnalysis} diagnosticsMetrics={diagnosticsMetrics} pairTrade={pairTrade} pairTradeReason={pairTradeReason} betaSource={pairTradeBetaSource} olsModel={olsModel} simpleReturnRegression={simpleReturnRegression} dailyVar={dailyVar} pairHistoricalVolatility={pairHistoricalVolatility} riskBeta={riskBeta} entryCustom={pairTradeEntryCustom} entryCloseTime={pairTradeEntryCloseTime} pairViewport={pairViewport} range={range} weights={weights} timeZone={timeZone} fitWindowMode={fitWindowMode} fitWindowStart={fitWindowStart} fitWindowEnd={fitWindowEnd} fitWindowCount={fitWindowCount} fitWindowUnavailable={fitWindowUnavailable} pairTradeLookahead={pairTradeLookahead} />;
   }
   if (view === "ols") {
-    return <OlsDiagnostics result={result} pairAnalysis={pairAnalysis} olsModel={olsModel} simpleReturnRegression={simpleReturnRegression} dailyVar={dailyVar} riskBeta={riskBeta} range={range} exactSelection={exactSelection} weights={weights} timeZone={timeZone} />;
+    return <OlsDiagnostics result={result} pairAnalysis={pairAnalysis} diagnosticsMetrics={diagnosticsMetrics} fitWindowMode={fitWindowMode} fitWindowStart={fitWindowStart} fitWindowEnd={fitWindowEnd} fitWindowCount={fitWindowCount} fitWindowUnavailable={fitWindowUnavailable} olsModel={olsModel} simpleReturnRegression={simpleReturnRegression} dailyVar={dailyVar} riskBeta={riskBeta} range={range} exactSelection={exactSelection} weights={weights} timeZone={timeZone} />;
   }
   return <PlainDashboard result={result} range={range} initialTailTrim={initialTailTrim} exactSelection={exactSelection} weights={weights} timeZone={timeZone} />;
 }

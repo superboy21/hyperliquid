@@ -13,6 +13,7 @@ import MixedAnalyticsDashboard, {
   COMBINED_PNL_BASIS_USD,
   combinedAnnualizedContribution,
   combinedReturnAmounts,
+  holdingPaybackLabel,
   legAmountUsd,
   legReturnAmountsUsd,
   signedUsd,
@@ -266,6 +267,33 @@ function render(view: "pair-trade" | "ols", result = mixedResult(), volatility?:
 }
 
 describe("MixedAnalyticsDashboard historical risk cards", () => {
+  test("shares closed-window measures and hides VaR99 below 250 returns", () => {
+    const diagnosticsMetrics = {
+      hePercent: 42, driftPercent: 0.2, annualDriftPercent: 73, es95Percent: 3,
+      tailCount: 5, oosHePercent: 12, oosBeta: 0.8, trainCount: 100, validationCount: 42,
+      rollingR2: 0.7, rollingBeta: 1.1, betaShiftPercent: 10, tailHePercent: 20,
+      btcCount: 110, btcTailCount: 11, returnCount: 140,
+    };
+    for (const view of ["ols", "pair-trade"] as const) {
+      const low = renderPairTrade({ view, diagnosticsMetrics, fitWindowCount: 141,
+        dailyVar: { sampleCount: 249, var95: { available: true, value: 2, reason: null }, var99: { available: true, value: 4, reason: null } },
+      });
+      expect(low).toContain("已收盘 K 线 · 全部");
+      expect(low).toContain("周期 1h");
+      expect(low).toContain("每期重设 1:β · 腿1名义本金");
+      expect(low).toContain("+42.00%");
+      expect(low).toContain("+0.200000%");
+      expect(low).toMatch(/ES 95%（单日损失）<\/dt><dd><span[^>]*>3\.00%/);
+      expect(low).toContain("滚动收益率 R²");
+      expect(low).toContain("极端行情");
+      expect(low).toContain("训练价格 100 · 验证收益 42");
+      expect(low).not.toContain("VaR 99%（单日）");
+      expect(low).not.toContain("当前残差 ε");
+      const enough = renderPairTrade({ view, dailyVar: { sampleCount: 250, var95: { available: true, value: 2, reason: null }, var99: { available: true, value: 4, reason: null } } });
+      expect(enough).toContain("VaR 99%（单日）");
+    }
+  });
+
   test("shows fitted return alpha as a signed per-candle percent independently of trade beta and R²", () => {
     for (const [intercept, expected] of [
       [0.0015, "+0.150000%"],
@@ -309,10 +337,10 @@ describe("MixedAnalyticsDashboard historical risk cards", () => {
       expect(markup).toContain("17 个相邻有效收益样本");
       expect(markup).toContain("(r1 − β×r2)/1");
       expect(markup).toContain("腿1名义本金为基准");
-      expect(markup).toContain("每期重设 1:β 名义暴露");
+      expect(markup).toContain("每期重设 1:β · 腿1名义本金");
       expect(markup).not.toContain("(1+β)");
       expect(markup).not.toContain("占组合总名义本金");
-      expect(markup).toContain("所选拟合窗口内");
+      expect(markup).toContain("拟合不随缩放变化");
     }
   });
 
@@ -333,23 +361,57 @@ describe("MixedAnalyticsDashboard historical risk cards", () => {
     const pairMarkup = render("pair-trade");
     expect(pairMarkup).toContain("历史日线 VaR（占腿1名义本金 %）");
     expect(pairMarkup).toContain("收益代理 = (r1 − β×r2)/1");
-    expect(pairMarkup).toContain("分母为腿1参考名义本金（腿1=1）");
+    expect(pairMarkup).toContain("以腿1名义本金为基准");
     expect(pairMarkup).not.toContain("组合总名义本金");
-    expect(pairMarkup).toContain("仅取所选拟合窗口内的 UTC 日线");
+    expect(pairMarkup).toContain("100 个 UTC 日收益 · 拟合窗口");
     expect(pairMarkup).not.toContain("独立于拟合窗口与图表视窗");
 
     const olsMarkup = render("ols");
     expect(olsMarkup).toContain("历史日线 VaR（占腿1名义本金 %）");
     expect(olsMarkup).toContain("收益代理 = (r1 − β×r2)/1");
-    expect(olsMarkup).toContain("分母为腿1参考名义本金（腿1=1）");
+    expect(olsMarkup).toContain("以腿1名义本金为基准");
     expect(olsMarkup).not.toContain("组合总名义本金");
-    expect(olsMarkup).toContain("取自完整预设范围的 UTC 日线");
-    expect(olsMarkup).toContain("日线 VaR 使用完整预设范围的 UTC 日线");
+    expect(olsMarkup).toContain("100 个 UTC 日收益 · 完整预设");
     expect(olsMarkup).not.toContain("历史年化组合波动率（占腿1名义本金 %）");
   });
 });
 
 describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
+  test("renders covered daily funding and blanks missing daily coverage", () => {
+    const day = 24 * HOUR_MS;
+    const base = pricedMixed([0, 1, 2, 3, 4, 5], COMPLETE_FUNDING);
+    const daily = {
+      ...base, interval: "1d" as const,
+      points: base.points.map((p, index) => ({
+        ...p, openTime: index * day, closeTime: (index + 1) * day,
+        leg1Point: { ...p.leg1Point!, openTime: index * day, closeTime: (index + 1) * day },
+        leg2Point: { ...p.leg2Point!, openTime: index * day, closeTime: (index + 1) * day },
+      })),
+      funding: base.funding.map((p, index) => ({ ...p, time: (index + 2) * day, rate: -0.000125 })),
+    };
+    const trade = { ...pricedTrade(), entryTime: day, points: pricedTrade().points.map((p, index) => ({ ...p, time: index * day })) };
+    const markup = renderPairTrade({ result: daily, pairTrade: trade, pairTradeEntryCloseTime: 2 * day });
+    expect(markup).toContain("完整 UTC 持仓日覆盖 4/4");
+    expect(markup).toMatch(/资金正收益日占比<\/p><p[^>]*>100\.00%/);
+    const partial = renderPairTrade({ result: daily, pairTrade: trade, pairTradeEntryCloseTime: 2 * day, asOfMs: 6 * day - 1000 });
+    expect(partial).toContain("完整 UTC 持仓日覆盖 3/3");
+    expect(markup).toMatch(/日均资金收益<\/p><p[^>]*>0\.0\d{5}%/);
+    expect(markup).toContain("最长连续负资金收益天数");
+    const missing = renderPairTrade({ result: { ...daily, funding: [] }, pairTrade: trade, pairTradeEntryCloseTime: 2 * day });
+    expect(missing).toContain("完整 UTC 持仓日覆盖 0/4");
+    expect(missing).toMatch(/日均资金收益<\/p><p[^>]*>--/);
+    expect(missing).toContain("资金数据覆盖不完整");
+  });
+
+  test("cost payback distinguishes missing coverage, invalid cost and nonpositive funding", () => {
+    const holding = { priceMddPercent: 1, combinedMddPercent: 2, positiveDayPercent: 50, meanDailyFundingPercent: 0.01, medianDailyFundingPercent: 0.01, longestNegativeDays: 1, effectiveBeta: 1, coveredDays: 2, totalDays: 2 };
+    expect(holdingPaybackLabel("0.1", holding)).toBe("10.00 天");
+    expect(holdingPaybackLabel("0.1", { ...holding, meanDailyFundingPercent: 0 })).toBe("无法回收");
+    expect(holdingPaybackLabel("0.1", { ...holding, coveredDays: 0 })).toBe("--");
+    expect(holdingPaybackLabel("-1", holding)).toBe("--");
+    expect(holdingPaybackLabel("", holding)).toBe("--");
+  });
+
   test("inverse USD-face funding uses its rate without proxy badges or double scaling", () => {
     const markup = renderPairTrade({ inverseFundingLegs: [true, false] });
     expect(legAmounts(markup, 1)[1]).toBe("-$5.00");

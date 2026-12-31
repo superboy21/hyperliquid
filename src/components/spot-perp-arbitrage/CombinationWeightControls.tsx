@@ -37,6 +37,7 @@ interface Props {
   betaDraft: string;
   betaError: string | null;
   entryCandidateLabel: string | null;
+  canFitCandidate?: boolean;
   entryCandidateIsRange: boolean;
   appliedEntryLabel: string | null;
   entryIsCustom: boolean;
@@ -126,6 +127,7 @@ export function CombinationWeightControls({
   betaDraft,
   betaError,
   entryCandidateLabel,
+  canFitCandidate = entryCandidateLabel !== null,
   entryCandidateIsRange,
   appliedEntryLabel,
   entryIsCustom,
@@ -236,7 +238,7 @@ export function CombinationWeightControls({
           </span>
           {betaMode === "custom" && (
             <span className="text-[11px] text-gray-500">
-              自定义 β 来自手动输入；OLS β 与对数回归诊断仍以自动拟合为准。
+              OLS β 和两项 R² 仍按自动拟合展示；价差与风险按自定义 β 计算。
             </span>
           )}
           {betaMode === "min-variance" && (
@@ -253,18 +255,18 @@ export function CombinationWeightControls({
               <p className="truncate" title={`${fitStartLabel ?? "--"} → ${fitEndLabel ?? "--"}`}>拟合边界：{fitStartLabel ?? "--"} → {fitEndLabel ?? "--"} <span className="text-gray-500">（不改变显示范围或入场）</span></p>
               <p className="mt-0.5 truncate text-gray-400" title={`${fitFirstLabel ?? "--"} → ${fitLastLabel ?? "--"}`}>实际样本：{fitFirstLabel ?? "--"} → {fitLastLabel ?? "--"} · {fitPointCount} 点</p>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                <button type="button" onClick={onSetFitStart} disabled={entryCandidateLabel === null} className="rounded border border-cyan-700 px-2 py-1 text-cyan-200 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">设为拟合起点</button>
-                <button type="button" onClick={onSetFitEnd} disabled={entryCandidateLabel === null} className="rounded border border-cyan-700 px-2 py-1 text-cyan-200 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">设为拟合终点</button>
+                <button type="button" onClick={onSetFitStart} disabled={!canFitCandidate} className="rounded border border-cyan-700 px-2 py-1 text-cyan-200 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">设为拟合起点</button>
+                <button type="button" onClick={onSetFitEnd} disabled={!canFitCandidate} className="rounded border border-cyan-700 px-2 py-1 text-cyan-200 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">设为拟合终点</button>
                 <button
                   type="button"
                   onClick={onResetFitToViewport}
                   disabled={!canResetFitToViewport}
-                  title="重置拟合范围：把配对交易图当前可视区间的首/末对齐 K 线复制为拟合起止；未缩放时为整段图表。不改变图表视窗或入场，也不使用当前光标候选 K 线。"
+                  title="将可视区间内首末两根已收盘的对齐 K 线设为拟合起止，不改变入场。"
                   className="rounded border border-cyan-700/70 bg-cyan-950/30 px-2 py-1 text-cyan-200 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
                 >
                   重置
                 </button>
-                <span className="text-gray-500" title="起点/终点按钮作用于当前光标候选 K 线；「重置」改用图表可视区间。">起止按钮用光标候选；「重置」用可视区间</span>
+                <span className="text-gray-400">仅用已收盘 K 线；「重置」按当前视窗重新拟合</span>
               </div>
               {fitUnavailableReason && <p className="mt-1 text-amber-300" role="status" aria-live="polite">{fitUnavailableReason}</p>}
               {lookahead && <p className="mt-1 text-amber-300" role="status" aria-live="polite">拟合结束晚于入场，情景含前视信息，非回测。</p>}
@@ -277,7 +279,7 @@ export function CombinationWeightControls({
                 {entryIsCustom && <button type="button" onClick={onResetEntry} className="rounded border border-gray-600 px-2 py-1 text-gray-300 hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300">恢复首根</button>}
                 <span className="min-w-0 flex-1 truncate" title={appliedEntryLabel ?? undefined}>当前：{appliedEntryLabel ?? "暂不可用"}（{entryIsCustom ? "自选" : "预设首根"}）</span>
               </div>
-              <p className="mt-1 text-gray-500">时间戳标记开盘，入场价取收盘。拟合起止与入场互不影响；配对图拖动缩放后，下方诊断随可视范围更新。</p>
+              <p className="mt-1 text-gray-400">时间标记开盘，入场价取收盘。缩放只改变观察范围和持仓末点，不改变入场与历史诊断。</p>
             </fieldset>
           </div>
           {betaError && <p className="basis-full text-xs text-amber-300" role="alert" aria-live="assertive">{betaError}</p>}

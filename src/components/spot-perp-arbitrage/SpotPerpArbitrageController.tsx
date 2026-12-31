@@ -96,8 +96,9 @@ import { estimateDailyPairVaR, estimatePairHistoricalVolatility, estimateSimpleR
 import { supportsMarketCharts, supportsMarketDepth } from "@/lib/spot-perp-arbitrage/model";
 import { resolvePairBeta } from "@/lib/spot-perp-arbitrage/pair-beta-selection";
 import { filterInChartTimeSelection, filterTimedInChartTimeSelection, type ChartTimeSelection } from "@/lib/spot-perp-arbitrage/chart-time-selection";
-import { selectPairFitWindow, fitWindowFromViewport, type PairFitWindowMode, type PairFitWindowSpec } from "@/lib/spot-perp-arbitrage/pair-fit-window";
-import { analyzePairViewport } from "@/lib/spot-perp-arbitrage/pair-statistics";
+import { completedPairCloses, selectPairFitWindow, fitWindowFromViewport, type PairFitWindowMode, type PairFitWindowSpec } from "@/lib/spot-perp-arbitrage/pair-fit-window";
+import { projectPairAnalysis, selectPairViewport } from "@/lib/spot-perp-arbitrage/pair-statistics";
+import { estimatePairDiagnostics } from "@/lib/spot-perp-arbitrage/pair-diagnostics";
 import { createChartRequestWindow } from "@/lib/chart-request-window";
 import { CHART_TIME_ZONES, formatChartDateTime, type ChartTimeZone } from "@/lib/chart-timezone";
 import SearchCandlesChart from "@/components/search/SearchCandlesChart";
@@ -119,8 +120,8 @@ type SpreadMode = "top" | "impact";
 type PremiumIndexMode = "adaptive" | "manual";
 type ChartPayload =
   | { kind: "single"; leg: LoadedLeg }
-  | { kind: "perp-combo"; result: ComboCandleResult }
-  | { kind: "spot-combo"; result: SpotContainingCombinationResult };
+  | { kind: "perp-combo"; result: ComboCandleResult; asOfMs: number }
+  | { kind: "spot-combo"; result: SpotContainingCombinationResult; asOfMs: number };
 
 const SINGLE_RANGE_MS: Record<ArbitrageChartRange, number | null> = {
   all: null,
@@ -999,8 +1000,8 @@ export default function SpotPerpArbitrageController() {
           if (!isCurrent()) return;
           const combined = combineLoadedLegs(first, second, plan.mode);
           setChartPayload("kind" in combined
-            ? { kind: "spot-combo", result: combined }
-            : { kind: "perp-combo", result: combined });
+            ? { kind: "spot-combo", result: combined, asOfMs: window.endTime }
+            : { kind: "perp-combo", result: combined, asOfMs: window.endTime });
           setChartPayloadPlanKey(planKey);
           return;
         }
@@ -1161,17 +1162,20 @@ export default function SpotPerpArbitrageController() {
   // The ordinary OLS view remains a full visible-preset fit. Pair-trade beta
   // and diagnostics are computed separately from only the selected fit window.
   const pairInput = useMemo(() => visiblePerpCombo ? alignedPairCloses(visiblePerpCombo) : visibleSpotCombo ? alignedPairCloses(visibleSpotCombo) : [], [visiblePerpCombo, visibleSpotCombo]);
-  const firstFitTime = pairInput[0]?.closeTime ?? null;
-  const lastFitTime = pairInput[pairInput.length - 1]?.closeTime ?? null;
-  const currentFitWindow = useMemo(() => selectPairFitWindow(pairInput, fitWindowSpec), [fitWindowSpec, pairInput]);
+  const intervalMs = getSearchIntervalMs(chartInterval);
+  const asOfMs = chartPayload && chartPayload.kind !== "single" ? chartPayload.asOfMs : 0;
+  const completedInput = useMemo(() => completedPairCloses(pairInput, intervalMs, asOfMs), [pairInput, intervalMs, asOfMs]);
+  const firstFitTime = completedInput[0]?.closeTime ?? null;
+  const lastFitTime = completedInput.at(-1)?.closeTime ?? null;
+  const currentFitWindow = useMemo(() => selectPairFitWindow(completedInput, fitWindowSpec), [fitWindowSpec, completedInput]);
   const pairFitValue = currentFitWindow.available ? currentFitWindow.value : null;
   // The custom spec that copies the currently shown pair-trade viewport: the
   // full preset's first/last aligned candle when the chart is not zoomed, or the
   // snapped first/last included candle when it is. Null when unusable, so the
   // reset control disables rather than silently refitting the whole series.
   const viewportFitSpec = useMemo(
-    () => fitWindowFromViewport(pairInput, pairViewport),
-    [pairInput, pairViewport],
+    () => fitWindowFromViewport(completedInput, pairViewport),
+    [completedInput, pairViewport],
   );
   // Fit-window automatic log-price OLS model, used for the pair-trade OLS β and
   // log R² card. The raw fit-window simple-return slope below is the min-variance
@@ -1182,8 +1186,8 @@ export default function SpotPerpArbitrageController() {
     return estimatePairModel(pairFitValue.points, { mode: "ols" });
   }, [pairFitValue]);
   const fitWindowSimpleReturn = useMemo(
-    () => estimateSimpleReturnRegression(pairFitValue?.points ?? [], getSearchIntervalMs(chartInterval)),
-    [chartInterval, pairFitValue],
+    () => estimateSimpleReturnRegression(pairFitValue?.points ?? [], intervalMs),
+    [intervalMs, pairFitValue],
   );
   const minVarianceBeta = fitWindowSimpleReturn.value?.beta ?? null;
   // Resolve the pair-trade β from its source mode. This never falls back across
@@ -1204,30 +1208,26 @@ export default function SpotPerpArbitrageController() {
     // instead of silently reverting to the automatic OLS fit.
     if (weighting.betaMode !== "auto" && selectedPairBeta === null) return null;
     const spec = resolvePairModelSpec("pair-trade", weighting.betaMode !== "auto" ? selectedPairBeta : null);
-    return analyzePair(pairFitValue.points, spec, { intervalMs: getSearchIntervalMs(chartInterval), btcCloses, btcSource });
-  }, [btcCloses, btcSource, chartInterval, pairFitValue, selectedPairBeta, visiblePerpCombo, visibleSpotCombo, weighting.betaMode]);
+    return analyzePair(pairFitValue.points, spec, { intervalMs, btcCloses, btcSource });
+  }, [btcCloses, btcSource, intervalMs, pairFitValue, selectedPairBeta, visiblePerpCombo, visibleSpotCombo, weighting.betaMode]);
   const pairAnalysis = useMemo<PairAnalysis | null>(() => {
     if (!visiblePerpCombo && !visibleSpotCombo) return null;
-    return analyzePair(pairInput, { mode: "ols" }, { intervalMs: getSearchIntervalMs(chartInterval), btcCloses, btcSource });
-  }, [btcCloses, btcSource, chartInterval, pairInput, visiblePerpCombo, visibleSpotCombo]);
-  // Full-preset simple-return regression for the OLS view's return-R² card.
-  const pairInputSimpleReturn = useMemo(
-    () => estimateSimpleReturnRegression(pairInput, getSearchIntervalMs(chartInterval)),
-    [chartInterval, pairInput],
+    return analyzePair(completedInput, { mode: "ols" }, { intervalMs, btcCloses, btcSource });
+  }, [btcCloses, btcSource, intervalMs, completedInput, visiblePerpCombo, visibleSpotCombo]);
+  const tradeView = weighting.view === "pair-trade";
+  const fittedAnalysis = tradeView ? fitAnalysis : pairAnalysis;
+  const projectedAnalysis = useMemo(
+    () => fittedAnalysis ? projectPairAnalysis(pairInput, fittedAnalysis) : null,
+    [pairInput, fittedAnalysis],
   );
-  const dashboardPairAnalysis = useMemo<PairAnalysis | null>(() => {
-    if (weighting.view === "pair-trade") {
-      if (!fitAnalysis) return null;
-      return analyzePairViewport(pairInput, fitAnalysis, pairViewport, { intervalMs: getSearchIntervalMs(chartInterval), btcCloses, btcSource });
-    }
-    const source = pairAnalysis;
-    if (!source || !exactTimeSelection) return source;
-    const points = source.points.filter((point) => point.time >= exactTimeSelection.startTime && point.time <= exactTimeSelection.endTime);
-    return { ...source, points, residuals: points };
-  }, [btcCloses, btcSource, chartInterval, exactTimeSelection, fitAnalysis, pairAnalysis, pairInput, pairViewport, weighting.view]);
+  const dashboardPairAnalysis = useMemo(
+    () => projectedAnalysis ? selectPairViewport(projectedAnalysis, tradeView ? pairViewport : exactTimeSelection) : null,
+    [projectedAnalysis, tradeView, pairViewport, exactTimeSelection],
+  );
 
   const entryCandidateTime = selectedEntryTime(pairInput.map((point) => point.closeTime), exactTimeSelection);
-  const defaultEntryTime = pairAnalysis?.aligned[0]?.closeTime ?? null;
+  const defaultEntryTime = pairInput[0]?.closeTime ?? null;
+  const canFitCandidate = entryCandidateTime !== null && completedInput.some((p) => p.closeTime === entryCandidateTime);
   const appliedEntryTime = resolvePairTradeEntryTime(customEntry, entrySnapshotKey, defaultEntryTime);
   const pairTradeEntryCloseTime = visiblePerpCombo
     ? pairEntryFundingCloseTime(visiblePerpCombo, appliedEntryTime)
@@ -1241,12 +1241,12 @@ export default function SpotPerpArbitrageController() {
   };
   const setFitPreset = (mode: PairFitWindowMode) => setFitWindowState({ snapshotKey: entrySnapshotKey, spec: fitWindowPreset(mode, firstFitTime, lastFitTime, fitWindowSpec) });
   const setFitStart = () => {
-    if (entryCandidateTime === null) return;
+    if (!canFitCandidate || entryCandidateTime === null) return;
     const effectiveEnd = pairFitValue?.endTime ?? (fitWindowSpec.endTime ?? lastFitTime);
     setFitWindowState({ snapshotKey: entrySnapshotKey, spec: fitWindowSetStart({ ...fitWindowSpec, endTime: effectiveEnd }, entryCandidateTime) });
   };
   const setFitEnd = () => {
-    if (entryCandidateTime === null) return;
+    if (!canFitCandidate || entryCandidateTime === null) return;
     setFitWindowState({ snapshotKey: entrySnapshotKey, spec: fitWindowSetEnd(fitWindowSpec, entryCandidateTime, firstFitTime) });
   };
   // Copies the currently shown pair-trade viewport into the fit window. This is
@@ -1288,27 +1288,32 @@ export default function SpotPerpArbitrageController() {
     ? { first: 1, second: 1 }
     : { first: 1, second: appliedBeta };
 
-  // Pair-trade risk diagnostics use the selected fit window and applied β;
-  // ordinary OLS keeps historical VaR on the complete visible preset.
-  const effectiveVarBeta = weighting.view === "pair-trade"
-    ? selectedPairBeta
-    : pairAnalysis?.model.value?.beta ?? null;
+  // All historical metrics share the same completed sample, independent of
+  // zoom, pointer selection and simulated entry. Only trading risk uses applied β.
+  const diagnosticInput = tradeView ? pairFitValue?.points : completedInput;
+  const diagnosticMode = tradeView ? weighting.betaMode : "auto";
+  const diagnosticsMetrics = useMemo(
+    () => diagnosticInput && weighting.view !== "plain"
+      ? estimatePairDiagnostics(diagnosticInput, intervalMs, appliedBeta, diagnosticMode, btcCloses)
+      : null,
+    [diagnosticInput, intervalMs, appliedBeta, diagnosticMode, btcCloses, weighting.view],
+  );
   const dailyVar = useMemo(
-    () => estimateDailyPairVaR(
-      weighting.view === "pair-trade" ? pairFitValue?.points ?? [] : pairInput,
-      effectiveVarBeta,
-      getSearchIntervalMs(chartInterval),
-    ),
-    [chartInterval, effectiveVarBeta, pairFitValue, pairInput, weighting.view],
+    () => estimateDailyPairVaR(diagnosticInput ?? [], appliedBeta, intervalMs, asOfMs),
+    [diagnosticInput, appliedBeta, intervalMs, asOfMs],
   );
-  // Risk diagnostics are fit-window scoped in pair-trade, independent of chart
-  // viewport; the OLS VaR path intentionally remains full-preset.
   const pairHistoricalVolatility = useMemo(
-    () => estimatePairHistoricalVolatility(pairFitValue?.points ?? [], selectedPairBeta, getSearchIntervalMs(chartInterval)),
-    [chartInterval, pairFitValue, selectedPairBeta],
+    () => estimatePairHistoricalVolatility(diagnosticInput ?? [], appliedBeta, intervalMs, asOfMs),
+    [diagnosticInput, appliedBeta, intervalMs, asOfMs],
   );
-  const dashboardOlsModel = weighting.view === "pair-trade" ? fitWindowOlsModel : pairAnalysis?.model ?? null;
-  const dashboardSimpleReturnRegression = weighting.view === "pair-trade" ? fitWindowSimpleReturn : pairInputSimpleReturn;
+  const dashboardOlsModel = tradeView ? fitWindowOlsModel : pairAnalysis?.model ?? null;
+  const dashboardSimpleReturnRegression = useMemo(
+    () => tradeView ? fitWindowSimpleReturn : estimateSimpleReturnRegression(completedInput, intervalMs),
+    [tradeView, fitWindowSimpleReturn, completedInput, intervalMs],
+  );
+  const dashboardResult = dashboardSpotCombo ?? dashboardPerpCombo;
+  const dashboardFitStart = diagnosticInput?.[0];
+  const dashboardFitEnd = diagnosticInput?.at(-1);
   // Only a positive manual β keeps the scenario runnable when the fit-window
   // regression itself is unavailable; presets fail closed instead.
   const customBetaApplied = weighting.betaMode === "custom" && selectedPairBeta !== null;
@@ -1336,7 +1341,7 @@ export default function SpotPerpArbitrageController() {
       setBtcCloses(timedClosesFromPairLeg(chartPayload.result, selectedIndex, source)); setBtcSource(source);
       return;
     }
-    const window = createChartRequestWindow(chartTransportRange, SINGLE_RANGE_MS, Date.now());
+    const window = createChartRequestWindow(chartTransportRange, SINGLE_RANGE_MS, chartPayload.asOfMs);
     void loadMarketCandles(market, chartInterval, controller.signal, { purpose: "combo", window }).then((loaded) => {
       if (!controller.signal.aborted && generation === chartGenerationRef.current) {
         setBtcCloses(timedClosesFromLoadedLeg(loaded, source)); setBtcSource(source);
@@ -1676,6 +1681,7 @@ export default function SpotPerpArbitrageController() {
                       betaDraft={weighting.betaDraft}
                       betaError={weighting.betaError}
                       entryCandidateLabel={entryCandidateLabel}
+                      canFitCandidate={canFitCandidate}
                       entryCandidateIsRange={Boolean(exactTimeSelection && exactTimeSelection.startTime !== exactTimeSelection.endTime)}
                       appliedEntryLabel={appliedEntryLabel}
                       entryIsCustom={entryIsCustom}
@@ -1816,19 +1822,47 @@ export default function SpotPerpArbitrageController() {
               ) : chartPayload?.kind === "single" && chartPayload.leg.kind === "spot" && visibleSingleSpot && visibleSingleSpot.candles.length > 0 ? (
                 <><SpotSearchCandlesChart exchange={visibleSingleSpot.exchange} symbol={visibleSingleSpot.symbol} interval={chartInterval} candles={visibleSingleSpot.candles} showBaseVolume={showBaseVolume} provenance={chartPayload.leg.original.provenance} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} timeZone={chartTimeZone} /><SingleMarketAnalyticsDashboard candles={visibleSingleSpot.candles} selection={exactTimeSelection} marketLabel={`${visibleSingleSpot.exchange} ${visibleSingleSpot.symbol} Spot`} marketKind="spot" timeZone={chartTimeZone} provenance={chartPayload.leg.original.provenance} /></>
               ) : chartPayload?.kind === "perp-combo" && visiblePerpCombo && visiblePerpCombo.candles.length > 1 ? (
-                <ComboSearchCandlesChart data={visiblePerpCombo} pairAnalysis={pairAnalysis} pairTradeAnalysis={fitAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} interval={chartInterval} showVolume={showBaseVolume} onToggleVolume={() => setShowBaseVolume((current) => !current)} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} onPairViewportChange={weighting.view === "pair-trade" ? onPairViewportChange : undefined} view={weighting.view} timeZone={chartTimeZone} />
+                <ComboSearchCandlesChart data={visiblePerpCombo} pairAnalysis={projectedAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} interval={chartInterval} showVolume={showBaseVolume} onToggleVolume={() => setShowBaseVolume((current) => !current)} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} onPairViewportChange={tradeView ? onPairViewportChange : undefined} view={weighting.view} timeZone={chartTimeZone} />
               ) : chartPayload?.kind === "spot-combo" && visibleSpotCombo && visibleSpotCombo.points.length > 1 ? (
-                <SpotContainingCombinationChart result={visibleSpotCombo} pairAnalysis={pairAnalysis} pairTradeAnalysis={fitAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} onPairViewportChange={weighting.view === "pair-trade" ? onPairViewportChange : undefined} view={weighting.view} timeZone={chartTimeZone} />
+                <SpotContainingCombinationChart result={visibleSpotCombo} pairAnalysis={projectedAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} timeSelection={exactTimeSelection} onTimeSelectionChange={onExactTimeSelectionChange} onPairViewportChange={tradeView ? onPairViewportChange : undefined} view={weighting.view} timeZone={chartTimeZone} />
               ) : (
                 <div className="flex h-[520px] items-center justify-center" role="status"><div className="text-center"><p className="text-gray-400">当前区间没有足够的重叠数据</p><p className="mt-1 text-sm text-gray-600">可尝试更长历史范围或其他K线周期。</p></div></div>
               )}
             </section>
           )}
-          {effectiveChartPlan?.kind === "combo" && chartPayload?.kind === "spot-combo" && exactSpotCombo && (
-            <MixedAnalyticsDashboard key={`${String(marketId(chartPayload.result.leg1))}:${String(marketId(chartPayload.result.leg2))}`} result={dashboardSpotCombo!} pairTradeSourceResult={visibleSpotCombo} inverseFundingLegs={inverseFundingLegs} pairAnalysis={dashboardPairAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} pairTradeBetaSource={weighting.betaMode} olsModel={dashboardOlsModel} simpleReturnRegression={dashboardSimpleReturnRegression} dailyVar={dailyVar} pairHistoricalVolatility={pairHistoricalVolatility} riskBeta={effectiveVarBeta} pairTradeEntryCustom={entryIsCustom} pairTradeEntryCloseTime={pairTradeEntryCloseTime} pairViewport={weighting.view === "pair-trade" ? pairViewport : null} fitWindowMode={fitWindowSpec.mode} fitWindowStart={pairFitValue ? formatChartDateTime(pairFitValue.firstPointTime, chartTimeZone) : null} fitWindowEnd={pairFitValue ? formatChartDateTime(pairFitValue.lastPointTime, chartTimeZone) : null} fitWindowCount={pairFitValue?.points.length ?? 0} fitWindowUnavailable={fitWindowUnavailableCopy(fitAnalysis?.model.reason ?? currentFitWindow.reason, pairFitValue?.points.length ?? 0, customBetaApplied)} pairTradeLookahead={Boolean(pairFitValue && appliedEntryTime !== null && pairFitValue.lastPointTime > appliedEntryTime)} view={weighting.view} range="all" initialTailTrim={0} exactSelection={exactTimeSelection} weights={dashboardWeights} timeZone={chartTimeZone} />
-          )}
-          {effectiveChartPlan?.kind === "combo" && chartPayload?.kind === "perp-combo" && exactPerpCombo && (
-            <MixedAnalyticsDashboard key={`${chartPayload.result.firstExchange}:${chartPayload.result.firstSymbol}:${chartPayload.result.secondExchange}:${chartPayload.result.secondSymbol}`} result={dashboardPerpCombo!} pairTradeSourceResult={visiblePerpCombo} inverseFundingLegs={inverseFundingLegs} pairAnalysis={dashboardPairAnalysis} pairTrade={pairTrade} pairTradeReason={pairTradeReason} pairTradeBetaSource={weighting.betaMode} olsModel={dashboardOlsModel} simpleReturnRegression={dashboardSimpleReturnRegression} dailyVar={dailyVar} pairHistoricalVolatility={pairHistoricalVolatility} riskBeta={effectiveVarBeta} pairTradeEntryCustom={entryIsCustom} pairTradeEntryCloseTime={pairTradeEntryCloseTime} pairViewport={weighting.view === "pair-trade" ? pairViewport : null} fitWindowMode={fitWindowSpec.mode} fitWindowStart={pairFitValue ? formatChartDateTime(pairFitValue.firstPointTime, chartTimeZone) : null} fitWindowEnd={pairFitValue ? formatChartDateTime(pairFitValue.lastPointTime, chartTimeZone) : null} fitWindowCount={pairFitValue?.points.length ?? 0} fitWindowUnavailable={fitWindowUnavailableCopy(fitAnalysis?.model.reason ?? currentFitWindow.reason, pairFitValue?.points.length ?? 0, customBetaApplied)} pairTradeLookahead={Boolean(pairFitValue && appliedEntryTime !== null && pairFitValue.lastPointTime > appliedEntryTime)} view={weighting.view} range="all" initialTailTrim={0} exactSelection={exactTimeSelection} weights={dashboardWeights} timeZone={chartTimeZone} />
+          {effectiveChartPlan?.kind === "combo" && dashboardResult && (
+            <MixedAnalyticsDashboard
+              key={comboViewResetKey}
+              result={dashboardResult}
+              pairTradeSourceResult={visibleSpotCombo ?? visiblePerpCombo}
+              inverseFundingLegs={inverseFundingLegs}
+              pairAnalysis={dashboardPairAnalysis}
+              pairTrade={pairTrade}
+              pairTradeReason={pairTradeReason}
+              pairTradeBetaSource={diagnosticMode}
+              olsModel={dashboardOlsModel}
+              simpleReturnRegression={dashboardSimpleReturnRegression}
+              dailyVar={dailyVar}
+              pairHistoricalVolatility={pairHistoricalVolatility}
+              diagnosticsMetrics={diagnosticsMetrics}
+              riskBeta={appliedBeta}
+              pairTradeEntryCustom={entryIsCustom}
+              pairTradeEntryCloseTime={pairTradeEntryCloseTime}
+              asOfMs={asOfMs}
+              pairViewport={tradeView ? pairViewport : null}
+              fitWindowMode={tradeView ? fitWindowSpec.mode : "all"}
+              fitWindowStart={dashboardFitStart ? formatChartDateTime(dashboardFitStart.closeTime, chartTimeZone) : null}
+              fitWindowEnd={dashboardFitEnd ? formatChartDateTime(dashboardFitEnd.closeTime, chartTimeZone) : null}
+              fitWindowCount={diagnosticInput?.length ?? 0}
+              fitWindowUnavailable={fitWindowUnavailableCopy(fittedAnalysis?.model.reason ?? (tradeView ? currentFitWindow.reason : null), diagnosticInput?.length ?? 0, tradeView && customBetaApplied)}
+              pairTradeLookahead={Boolean(pairFitValue && appliedEntryTime !== null && pairFitValue.lastPointTime > appliedEntryTime)}
+              view={weighting.view}
+              range="all"
+              initialTailTrim={0}
+              exactSelection={exactTimeSelection}
+              weights={dashboardWeights}
+              timeZone={chartTimeZone}
+            />
           )}
           {comboMode && (
             <div className="flex flex-col gap-2 rounded-lg border border-violet-500/25 bg-violet-950/15 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between">

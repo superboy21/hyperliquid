@@ -40,11 +40,6 @@ interface Props {
   /** One result from pair-statistics; the chart does not recalculate it. */
   pairAnalysis?: PairAnalysis | null;
   /**
-   * The fit-window model behind the pair-trade beta. The pair-trade title only
-   * shows a formula when this model's β matches the applied `pairTrade.beta`.
-   */
-  pairTradeAnalysis?: PairAnalysis | null;
-  /**
    * The pair-trade scenario computed once by the controller from the same
    * aligned closes; null while unavailable or not applicable.
    */
@@ -210,30 +205,6 @@ function buildYearAwareCategories(candles: SearchCandlePoint[], interval: Search
 
 // ==================== Regression (OLS) view helpers ====================
 
-function modelValue<T>(stat: unknown): T | null {
-  if (stat && typeof stat === "object" && "value" in stat) return (stat as { value?: T | null }).value ?? null;
-  return stat as T | null;
-}
-function modelDetails(analysis: PairAnalysis | null | undefined) {
-  const model = modelValue<{ alpha?: number; beta?: number }>(analysis?.model);
-  return { kind: "OLS", alpha: model?.alpha, beta: model?.beta };
-}
-/**
- * The pair-trade title may only claim a formula when the alpha and beta both
- * come from the model that actually produced the applied `pairTrade.beta`.
- * A mismatched model (min-variance, unit, or a stale full-preset fit) yields
- * null so the title keeps only its long/short description.
- */
-function matchingTradeModel(analysis: PairAnalysis | null | undefined, appliedBeta: number | null | undefined) {
-  if (typeof appliedBeta !== "number" || !Number.isFinite(appliedBeta)) return null;
-  const model = modelValue<{ alpha?: number; beta?: number }>(analysis?.model);
-  const alpha = model?.alpha;
-  const beta = model?.beta;
-  if (typeof alpha !== "number" || !Number.isFinite(alpha)) return null;
-  if (typeof beta !== "number" || !Number.isFinite(beta)) return null;
-  const scale = Math.max(1, Math.abs(appliedBeta), Math.abs(beta));
-  return Math.abs(appliedBeta - beta) <= 1e-9 * scale ? { alpha, beta } : null;
-}
 function numberText(value: number | null | undefined, digits = 4): string {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "--";
 }
@@ -269,7 +240,6 @@ function signedPercentValue(value: number): string {
 export default function ComboSearchCandlesChart({
   data,
   pairAnalysis,
-  pairTradeAnalysis = null,
   pairTrade = null,
   pairTradeReason = null,
   interval,
@@ -769,28 +739,27 @@ export default function ComboSearchCandlesChart({
     };
   }, [view, data, interval, showVolume, onTimeSelectionChange, timeZone]);
 
-  // ---------- ols view: log-price regression residual + rolling Z ----------
+  // ---------- ols view: model deviation + rolling Z ----------
   useEffect(() => {
     if (view !== "ols" || !chartRef.current || !pairAnalysis?.points.length) return;
     const chart = echarts.init(chartRef.current);
     const points = pairAnalysis.points;
     const labels = points.map((point) => timeLabel(point.time, interval, timeZone));
-    const details = modelDetails(pairAnalysis);
-    const formula = `ln(${data.firstSymbol}) = ${numberText(details.alpha, 6)} + ${numberText(details.beta, 6)} · ln(${data.secondSymbol})`;
-    const title = `${data.firstSymbol} (${data.firstExchange}) ~ ${data.secondSymbol} (${data.secondExchange}) · ${details.kind} · ${formula}`;
-    const residualData = points.map((point) => point.residual);
+    const beta = pairAnalysis.model.value?.beta;
+    const title = `${data.firstSymbol} (${data.firstExchange}) ~ ${data.secondSymbol} (${data.secondExchange}) · OLS · β = ${numberText(beta, 6)}`;
+    const deviationData = points.map((point) => point.modelDeviationPercent);
     const zData = points.map((point) => point.zScore);
     const times = points.map((point) => point.time);
     const tooltip = (params: any) => {
       const index = (Array.isArray(params) ? params[0] : params)?.dataIndex ?? 0;
       const point = points[index];
       if (!point) return "";
-      return [`<strong>${title}</strong>`, `${timeLabel(point.time, interval, timeZone)} · ${timeZone}`, `残差 ε：${numberText(point.residual, 6)}`, `模型偏离：${numberText(point.modelDeviationPercent, 2)}%`, `Rolling Z：${numberText(point.zScore, 2)}`, `α：${numberText(details.alpha, 6)}`, `β：${numberText(details.beta, 6)}`].join("<br/>");
+      return [`<strong>${title}</strong>`, `${timeLabel(point.time, interval, timeZone)} · ${timeZone}`, `模型偏离：${numberText(point.modelDeviationPercent, 2)}%`, `Rolling Z：${numberText(point.zScore, 2)}`].join("<br/>");
     };
     chart.setOption({
       animation: false, backgroundColor: "transparent",
       title: { text: title, left: 16, top: 6, textStyle: { color: "#e5e7eb", fontSize: 13, fontWeight: 600 } },
-      legend: { data: ["对数价格回归残差 ε", "Rolling Z-score"], top: 5, right: 18, textStyle: { color: "#9ca3af", fontSize: 10 } },
+      legend: { data: ["模型偏离（%）", "Rolling Z-score"], top: 5, right: 18, textStyle: { color: "#9ca3af", fontSize: 10 } },
       grid: [{ left: 58, right: 20, top: 42, height: "35%" }, { left: 58, right: 20, top: "57%", height: "31%" }],
       axisPointer: { link: [{ xAxisIndex: [0, 1] }] },
       tooltip: { trigger: "axis", axisPointer: { type: "cross" }, backgroundColor: "rgba(17,24,39,.97)", borderColor: "#374151", textStyle: { color: "#e5e7eb", fontSize: 12 }, formatter: tooltip },
@@ -798,11 +767,11 @@ export default function ComboSearchCandlesChart({
       ...(typeof onTimeSelectionChange === "function" ? { brush: { brushType: "lineX", brushMode: "single", removeOnClick: false, xAxisIndex: [0, 1], brushLink: "all" } } : {}),
       xAxis: [0, 1].map((gridIndex) => ({ type: "category", gridIndex, data: labels, boundaryGap: true, axisLine: { lineStyle: { color: "#4b5563" } }, axisLabel: gridIndex ? { color: "#9ca3af", interval: Math.max(0, Math.floor(points.length / 8)), fontSize: 10, margin: 16 } : { show: false } })),
       yAxis: [
-        { scale: true, position: "right", axisLine: { show: false }, axisLabel: { color: "#9ca3af", formatter: (value: number) => value.toFixed(3) }, splitLine: { lineStyle: { color: "rgba(75,85,99,.3)" } } },
+        { scale: true, position: "right", axisLine: { show: false }, axisLabel: { color: "#9ca3af", formatter: (value: number) => `${value.toFixed(2)}%` }, splitLine: { lineStyle: { color: "rgba(75,85,99,.3)" } } },
         { gridIndex: 1, scale: true, position: "right", axisLine: { show: false }, axisLabel: { color: "#9ca3af", formatter: (value: number) => value.toFixed(1) }, splitLine: { lineStyle: { color: "rgba(75,85,99,.3)" } } },
       ],
       series: [
-        { id: "exact-selection-residual", type: "line", name: "对数价格回归残差 ε", data: residualData, showSymbol: false, connectNulls: false, lineStyle: { color: "#a78bfa", width: 1.6 }, markLine: { silent: true, symbol: "none", label: { show: true, formatter: "ε = 0", color: "#9ca3af", fontSize: 10 }, data: [{ yAxis: 0, lineStyle: { color: "#64748b", type: "dashed" } }] } },
+        { id: "exact-selection-residual", type: "line", name: "模型偏离（%）", data: deviationData, showSymbol: false, connectNulls: false, lineStyle: { color: "#a78bfa", width: 1.6 }, markLine: { silent: true, symbol: "none", label: { show: true, formatter: "0%", color: "#9ca3af", fontSize: 10 }, data: [{ yAxis: 0, lineStyle: { color: "#64748b", type: "dashed" } }] } },
         { type: "line", name: "Rolling Z-score", xAxisIndex: 1, yAxisIndex: 1, data: zData, showSymbol: false, connectNulls: false, lineStyle: { color: "#22d3ee", width: 1.6 }, markLine: { silent: true, symbol: "none", label: { color: "#9ca3af", fontSize: 10 }, data: [0, 1, -1, 2, -2].map((value) => ({ yAxis: value, label: { formatter: value === 0 ? "0" : `${value > 0 ? "+" : ""}${value}σ` }, lineStyle: { color: value === 0 ? "#64748b" : Math.abs(value) === 2 ? "#f59e0b" : "#475569", type: "dashed" } })) } },
       ],
     });
@@ -881,8 +850,7 @@ export default function ComboSearchCandlesChart({
     const fundingSecondLabel = `${data.secondExchange} ${data.secondSymbol}`;
     const unitLabel = valueUnit === "usd" ? "USDT" : "%";
     let title = `${data.firstSymbol} (${data.firstExchange}) 多 / ${data.secondSymbol} (${data.secondExchange}) 空`;
-    const tradeModel = pairTrade ? matchingTradeModel(pairTradeAnalysis, pairTrade.beta) : null;
-    if (tradeModel) title += ` · ln(${data.firstSymbol}) = ${numberText(tradeModel.alpha, 6)} + ${numberText(tradeModel.beta, 6)} · ln(${data.secondSymbol})`;
+    if (pairTrade) title += ` · β = ${numberText(pairTrade.beta, 6)}`;
     const pnlData = points.map((point) => pairTradeUnitValue(point, valueUnit));
     const preservedZoom = zoomRangeRef.current;
     const tooltip = (params: any) => {
@@ -936,7 +904,7 @@ export default function ComboSearchCandlesChart({
       title: { text: title, left: 16, top: 6, textStyle: { color: "#e5e7eb", fontSize: 13, fontWeight: 600 } },
       legend: {
         data: pairLegendData,
-        // The pair-trade title already carries the fitted formula. Only the new
+        // The pair-trade title already carries the applied beta. Only the new
         // funding state needs an extra row, so every pre-existing pane
         // combination keeps its original legend placement.
         ...(fundingPaneIndex === null && weightedFundingPaneIndex === null ? { top: 5, right: 18 } : { top: 26, left: 16 }),
@@ -1143,10 +1111,10 @@ export default function ComboSearchCandlesChart({
     chart.on("dataZoom", onDataZoom);
     const observer = new ResizeObserver(() => chart.resize()); observer.observe(chartRef.current);
     return () => { observer.disconnect(); zr.off("mousedown", onZrMouseDown); zr.off("mousemove", onZrMouseMove); zr.off("click", onZrClick); if (typeof onTimeSelectionChange === "function" || typeof pairViewportChangeRef.current === "function") chart.off("brushEnd", brushEnd); chart.off("dataZoom", onDataZoom); if (applySelectionRef.current === focus) applySelectionRef.current = null; selectAtPixelRef.current = null; chart.dispose(); };
-  }, [view, valueUnit, comparisonMode, showFirstRaw, showSecondRaw, showFunding, showWeightedFunding, pairTrade, pairTradeReason, pairTradeAnalysis, pairAnalysis, data, interval, onTimeSelectionChange, timeZone]);
+  }, [view, valueUnit, comparisonMode, showFirstRaw, showSecondRaw, showFunding, showWeightedFunding, pairTrade, pairTradeReason, data, interval, onTimeSelectionChange, timeZone]);
 
   const hasAnalysis = Boolean(pairAnalysis?.points.length);
-  const analysisNotice = pairAnalysis === undefined ? "正在计算配对统计…" : pairAnalysis === null ? "配对统计暂不可用；等待对齐价格与回归结果。" : "没有可绘制的残差样本；请检查对齐数据量。";
+  const analysisNotice = pairAnalysis === undefined ? "正在计算配对统计…" : pairAnalysis === null ? "配对统计暂不可用；等待对齐价格与回归结果。" : "没有可绘制的模型偏离样本；请检查对齐数据量。";
   const isPlain = view === "plain";
   const isPairTrade = view === "pair-trade";
   const hasPairTrade = Boolean(pairTrade?.points.length);
@@ -1188,7 +1156,7 @@ export default function ComboSearchCandlesChart({
   // Six panes need more room than the four-pane layout gave them.
   const pairChartHeightClass = !pairChartTall ? "h-[520px]" : pairPaneTotal >= 6 ? "h-[900px]" : pairPaneTotal >= 5 ? "h-[800px]" : "h-[700px]";
   const { mode } = data;
-  const viewLabel = isPlain ? "组合价差/比值 K 线图" : isPairTrade ? "配对交易情景 PnL 图" : "配对回归残差与 Z-score 图表";
+  const viewLabel = isPlain ? "组合价差/比值 K 线图" : isPairTrade ? "配对交易情景 PnL 图" : "配对模型偏离与 Z-score 图表";
   const selectPoint = (event: React.PointerEvent<HTMLDivElement>) => {
     const pointer = pointerRef.current; pointerRef.current = null;
     // Pair-trade clicks are handled by ZRender so blank grid cells select too.
@@ -1206,7 +1174,7 @@ export default function ComboSearchCandlesChart({
         if (selected) { selectionRef.current = selected; selectionChangeRef.current?.(selected); applySelectionRef.current?.(selected, true); }
       } } : {})} className={`w-full rounded outline-none focus-visible:ring-2 focus-visible:ring-violet-300 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800 ${pairChartHeightClass}`} /> : <div className="flex h-[260px] items-center justify-center rounded border border-dashed border-gray-700 bg-gray-900/35 px-6 text-center text-sm text-gray-400" role="status" aria-live="polite">{isPlain ? "没有可绘制的组合蜡烛数据。" : isPairTrade ? pairTradeNotice : analysisNotice}</div>}
       <ChartSourceCaption legProvenance={data.legProvenance} />
-      <p id="combo-chart-instructions" className="sr-only">{isPlain ? `拖动选择精确 ${timeZone} 区间，点击 K 线选择时间；左右方向键移动，Shift 加方向键扩展区间。` : isPairTrade ? "在任一面板拖动即可缩放到所选时间范围；缩放滑块和内部缩放会刷新可见范围诊断。点击或用方向键只选择候选 K 线，不改变视图范围、入场或拟合。点击设为入场点后才会改变入场。入场前 PnL 留空。第二个面板为端点 K 线，可在腿1原始K线开关左侧的按钮切换比值与价差，均取两条腿的原始开收盘、不含影线。" : "拖动选择精确区间，点击数据点选择时间；左右方向键移动，Shift 加方向键扩展区间。"}</p>
+      <p id="combo-chart-instructions" className="sr-only">{isPlain ? `拖动选择精确 ${timeZone} 区间，点击 K 线选择时间；左右方向键移动，Shift 加方向键扩展区间。` : isPairTrade ? "在任一面板拖动即可缩放到所选时间范围；缩放影响当前偏离/Z、持仓末点与费率流动性摘要，历史诊断不随缩放。点击或用方向键只选择候选 K 线，不改变视图范围、入场或拟合。点击设为入场点后才会改变入场。入场前 PnL 留空。第二个面板为端点 K 线，可在腿1原始K线开关左侧的按钮切换比值与价差，均取两条腿的原始开收盘、不含影线。" : "拖动选择精确区间，点击数据点选择时间；左右方向键移动，Shift 加方向键扩展区间。"}</p>
       {isPairTrade && chartVisible && (
         <div className="mt-2 flex flex-wrap items-center gap-2" role="group" aria-label="配对交易图表控制">
           <span className="text-xs text-gray-500">纵轴</span>
@@ -1261,7 +1229,7 @@ export default function ComboSearchCandlesChart({
           <p>{hasPairTrade && pairTrade ? `做多 腿1 $${pairTrade.firstNotionalUsd.toLocaleString("en-US")}、做空 腿2 β×$${pairTrade.firstNotionalUsd.toLocaleString("en-US")}（= $${pairTrade.secondNotionalUsd.toLocaleString("en-US")}，β=${numberText(pairTrade.beta, 4)}），入场前点位留空，入场 K 线的收盘价作为基准，曲线入场点为 0。` : pairTradeNotice}</p>
           <p>情景展示区间与入场来自当前预设范围；自动 β 使用上方单独选定的拟合窗口，自定义 β 直接用于情景。拟合结束晚于入场时包含前视信息，不是回测；PnL 不含资金费率、手续费与滑点。</p>
           <p>第二面板为端点 K 线：开盘/收盘由两条腿的原始开收盘直接推导（默认比值＝腿1开收/腿2开收，可切换为价差＝腿1开收−腿2开收），不取腿1或腿2的高低价，因此没有影线，实体即全部；任一条腿缺失或无效时该点留空。切换只改变此面板的绘制方式，不影响 PnL、入场与 β。</p>
-          <p>此图中的精确区间只高亮曲线片段，不会改变入场或 β；下方当前残差/Z 与费率、流动性摘要会按精确区间筛选。</p>
+          <p>历史诊断按已收盘拟合窗口，不随缩放；配对图缩放影响当前偏离/Z、持仓末点与费率流动性摘要，精确区间只高亮、不改拟合与入场。</p>
           {pairFundingOffered && showFunding && (
             <p>
               年化资金费率差（1:1）：直接沿用普通视图的第一交易对年化费率 − 第二交易对年化费率，未按 β 加权，也不乘结算价或入场价，因此不是合并收益年化。缺失时段留空、不连线。
@@ -1275,7 +1243,7 @@ export default function ComboSearchCandlesChart({
           )}
         </div>
       ) : (
-        <div className="mt-2 rounded bg-gray-900/60 px-4 py-2 text-xs leading-5 text-gray-500"><p className="font-medium text-gray-400">配对回归视图</p><p>上轨为对数价格回归残差 ε（零线）；下轨为 rolling Z-score（0、±1、±2）。缺失数据保留断点，不连接。</p><p>全预设范围一次拟合，历史残差包含全样本参数，不构成无前视交易回测。</p></div>
+        <div className="mt-2 rounded bg-gray-900/60 px-4 py-2 text-xs leading-5 text-gray-500"><p className="font-medium text-gray-400">配对回归视图</p><p>上轨为模型偏离百分比（零线）；下轨为 rolling Z-score（0、±1、±2）。缺失数据保留断点，不连接。</p><p>历史诊断按已收盘拟合窗口，不随缩放；包含拟合窗口参数，不构成无前视交易回测。</p></div>
       )}
     </div>
   );
