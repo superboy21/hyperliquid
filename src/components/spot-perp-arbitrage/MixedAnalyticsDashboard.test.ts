@@ -392,6 +392,9 @@ describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
     const trade = { ...pricedTrade(), entryTime: day, points: pricedTrade().points.map((p, index) => ({ ...p, time: index * day })) };
     const markup = renderPairTrade({ result: daily, pairTrade: trade, pairTradeEntryCloseTime: 2 * day });
     expect(markup).toContain("完整 UTC 持仓日覆盖 4/4");
+    expect(markup).toMatch(/成本回收期<\/p><p[^>]*>\d+\.\d{2} 天/);
+    expect(markup).not.toContain("双腿合计往返成本");
+    expect(markup).not.toContain("holding-cost-help");
     expect(markup).toMatch(/资金正收益日占比<\/p><p[^>]*>100\.00%/);
     const partial = renderPairTrade({ result: daily, pairTrade: trade, pairTradeEntryCloseTime: 2 * day, asOfMs: 6 * day - 1000 });
     expect(partial).toContain("完整 UTC 持仓日覆盖 3/3");
@@ -403,13 +406,12 @@ describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
     expect(missing).toContain("资金数据覆盖不完整");
   });
 
-  test("cost payback distinguishes missing coverage, invalid cost and nonpositive funding", () => {
+  test("payback uses a fixed 0.1% round trip for both legs and requires positive funding coverage", () => {
     const holding = { priceMddPercent: 1, combinedMddPercent: 2, positiveDayPercent: 50, meanDailyFundingPercent: 0.01, medianDailyFundingPercent: 0.01, longestNegativeDays: 1, effectiveBeta: 1, coveredDays: 2, totalDays: 2 };
-    expect(holdingPaybackLabel("0.1", holding)).toBe("10.00 天");
-    expect(holdingPaybackLabel("0.1", { ...holding, meanDailyFundingPercent: 0 })).toBe("无法回收");
-    expect(holdingPaybackLabel("0.1", { ...holding, coveredDays: 0 })).toBe("--");
-    expect(holdingPaybackLabel("-1", holding)).toBe("--");
-    expect(holdingPaybackLabel("", holding)).toBe("--");
+    expect(holdingPaybackLabel(holding)).toBe("10.00 天");
+    expect(holdingPaybackLabel({ ...holding, meanDailyFundingPercent: 0.08 })).toBe("1.25 天");
+    expect(holdingPaybackLabel({ ...holding, meanDailyFundingPercent: 0 })).toBe("无法回收");
+    expect(holdingPaybackLabel({ ...holding, coveredDays: 0 })).toBe("--");
   });
 
   test("inverse USD-face funding uses its rate without proxy badges or double scaling", () => {

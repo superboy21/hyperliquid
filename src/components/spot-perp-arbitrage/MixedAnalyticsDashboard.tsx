@@ -670,6 +670,8 @@ function ScopeStrip({ mode, start, end, count, unavailable, interval, timeZone, 
   </div>;
 }
 
+const ROUND_TRIP_COST_PERCENT = 0.1;
+
 function DiagnosticMethodology({ pairTrade = false }: { pairTrade?: boolean }) {
   return <details className="mt-3 rounded border border-violet-500/20 bg-gray-900/50 px-3 py-2 text-xs leading-5 text-gray-400">
     <summary className="cursor-pointer text-violet-200">口径说明{pairTrade ? " · 样本内情景，非回测" : ""}</summary>
@@ -677,25 +679,20 @@ function DiagnosticMethodology({ pairTrade = false }: { pairTrade?: boolean }) {
     <p>按时间 70/30 划分，训练 β 冻结后验证；至少 30 个训练收益及 20 个测试收益。固定或手选 β 若依据全样本选择，验证并非独立。滚动收益率 R² 使用最近 60 个连续收益，滚动价格 β 使用最近 60 个连续价格；当前 Z 最多 60 点、至少 20 点。极端行情选匹配 BTC 最差 10% 收益，至少 10 个尾部样本。</p>
     <p>{VAR_METHOD_NOTE} VaR 95% 和 ES 95% 至少 100 个日收益，VaR 99% 至少 250 个；ES 是最差 5% 日收益的平均损失。波动率为样本标准差，按 K 线周期及 365 天年化。历史估计不代表未来最大亏损。</p>
     <p>ADF(0) 不是交易信号，半衰期仅在通过 5% 近似阈值时显示。拟合可能包含前视信息；固定数量持仓与每期重设的风险代理不同。</p>
-    {pairTrade && <p>价格 PnL 曲线不含资金费率、手续费与滑点。币本位固定美元面值合约按面值与费率计算资金收益；代理价格标记为估算。历史年化不是未来收益预测。</p>}
+    {pairTrade && <p>成本回收期按双腿往返总成本为腿1入场本金的 {ROUND_TRIP_COST_PERCENT}% 估算。价格 PnL 曲线不含资金费率、手续费与滑点。币本位固定美元面值合约按面值与费率计算资金收益；代理价格标记为估算。历史年化不是未来收益预测。</p>}
   </details>;
 }
 
-export function holdingPaybackLabel(cost: string, holding: PairHoldingMetrics | null | undefined): string {
-  const trimmed = cost.trim();
-  if (!trimmed || !holding || holding.coveredDays === 0) return "--";
-  const amount = Number(trimmed);
-  if (!Number.isFinite(amount) || amount < 0) return "--";
+export function holdingPaybackLabel(holding: PairHoldingMetrics | null | undefined): string {
+  if (!holding || holding.coveredDays === 0) return "--";
   const mean = holding.meanDailyFundingPercent;
   if (mean === null || !Number.isFinite(mean)) return "--";
   if (mean <= 0) return "无法回收";
-  const days = fundingPaybackDays(mean, amount);
+  const days = fundingPaybackDays(mean, ROUND_TRIP_COST_PERCENT);
   return days === null ? "--" : `${days.toFixed(2)} 天`;
 }
 
 function HoldingSummary({ holding }: { holding: PairHoldingMetrics | null | undefined }) {
-  const [cost, setCost] = useState("");
-  const invalidCost = cost.trim() !== "" && (!Number.isFinite(Number(cost)) || Number(cost) < 0);
   const hasCoverage = (holding?.coveredDays ?? 0) > 0;
   const percent = (value: number | null | undefined, digits = 2) => value == null ? "--" : `${value.toFixed(digits)}%`;
   const items = [
@@ -706,7 +703,7 @@ function HoldingSummary({ holding }: { holding: PairHoldingMetrics | null | unde
     ["日资金收益中位数", percent(hasCoverage ? holding?.medianDailyFundingPercent : null, 6)],
     ["最长连续负资金收益天数", hasCoverage && holding?.longestNegativeDays != null ? `${holding.longestNegativeDays} 天` : "--"],
     ["有效 β", decimal(holding?.effectiveBeta ?? null, 4)],
-    ["成本回收期", holdingPaybackLabel(cost, holding)],
+    ["成本回收期", holdingPaybackLabel(holding)],
   ];
   return <section className="mt-3 rounded-md border border-cyan-500/20 bg-gray-900/45 p-3" aria-label="持仓表现">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><h4 className="text-xs font-semibold text-cyan-200">持仓表现 · 入场至可见末点</h4><span className="text-[11px] text-gray-400">固定数量 · 腿1入场本金为基准 · 费用前</span></div>
@@ -714,9 +711,6 @@ function HoldingSummary({ holding }: { holding: PairHoldingMetrics | null | unde
     <p className="mt-2 text-[11px] text-gray-400">完整 UTC 持仓日覆盖 {holding?.coveredDays ?? 0}/{holding?.totalDays ?? 0}；每个非现货腿均需有结算，缺失不按零计算。</p>
     {holding && holding.coveredDays < holding.totalDays && <p className="mt-1 text-[11px] text-amber-300" role="status">资金数据覆盖不完整，日度结果仅基于有覆盖的日期。</p>}
     <p className="mt-1 text-[11px] text-gray-400">回撤按各 K 线收盘价（含最新可见末点）相对峰值计算，不含盘中波动；含资金回撤合计两腿价格及净资金收益，均以腿1入场本金为分母。</p>
-    <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-300">双腿合计往返成本（腿1入场本金 %）
-      <input type="text" inputMode="decimal" value={cost} onChange={(event) => setCost(event.target.value)} placeholder="未填写" aria-invalid={invalidCost} aria-describedby="holding-cost-help" className="w-28 rounded border border-gray-600 bg-gray-950 px-2 py-1 text-gray-100 focus:border-cyan-400 focus:outline-none" />
-    </label><p id="holding-cost-help" className={`mt-1 text-[10px] ${invalidCost ? "text-amber-300" : "text-gray-500"}`}>{invalidCost ? "请输入不小于 0 的有效数字。" : "自行合计双腿手续费与滑点；日均资金收益不为正时无法回收，不代表未来收益。"}</p>
   </section>;
 }
 
