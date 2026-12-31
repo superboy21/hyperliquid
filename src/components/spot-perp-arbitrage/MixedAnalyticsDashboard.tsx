@@ -511,6 +511,7 @@ const VAR99_LOW_SAMPLE_CEILING = 250;
 interface GroupedValue {
   label: string;
   value: string;
+  guideHref?: string;
   sub?: string;
   /** Visible, in-card low-confidence warning (never hover-only). */
   warn?: string;
@@ -596,6 +597,7 @@ function groupedDiagnosticCards({
     },
     {
       label: "滚动 β 相对离散度",
+      guideHref: "/search/pair-guide#dispersion",
       // Always a percent: coefficientOfVariation (σ/|mean|) is a ratio, so 1.2 → 120%.
       value: betaDispersion === null ? "--" : `${(betaDispersion * 100).toFixed(2)}%`,
       sub: "越低表示对冲比例越稳定 · 拟合窗口",
@@ -677,7 +679,7 @@ function GroupedDiagnosticCards({ cards }: { cards: GroupedCard[] }) {
           <dl className="mt-2 space-y-1.5">
             {card.values.map((entry) => (
               <div key={entry.label}>
-                <dt className="text-[10px] text-gray-500">{entry.label}</dt>
+                <dt className="flex flex-wrap items-center gap-x-2 text-[10px] text-gray-500">{entry.label}{entry.guideHref && <Link href={entry.guideHref} target="_blank" rel="noopener noreferrer" className="rounded text-violet-300 hover:text-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400" aria-label={`${entry.label}说明（新标签页打开）`}>说明 ↗<span className="sr-only">（新标签页打开）</span></Link>}</dt>
                 <dd>
                   <span className={`font-mono text-sm font-semibold ${entry.tone}`}>{entry.value}</span>
                   {entry.warn && (

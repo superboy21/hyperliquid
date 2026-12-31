@@ -19,8 +19,28 @@ test("the guide renders the complete manual and every jump target without a mark
     expect(html).toContain(`href="#${section.id}"`);
     for (const entry of section.entries) {
       expect(targets.has(entry.id)).toBe(true);
-      expect(entry.example).toBeTruthy();
       expect(html).toContain(entry.title);
+    }
+  }
+});
+
+test("every entry keeps the definition visible and its everyday explanation, example and takeaway collapsed", () => {
+  const html = renderToStaticMarkup(createElement(PairGuidePage));
+  const articles = [...html.matchAll(/<article id="([^"]+)"[^>]*>(.*?)<\/article>/gs)];
+  const entries = guideSections.flatMap((section) => section.entries);
+  expect(articles.length).toBe(entries.length);
+  expect(articles.some(([, id]) => id === "dispersion")).toBe(true);
+  for (const [index, [, id, body]] of articles.entries()) {
+    const entry = entries[index];
+    expect(id).toBe(entry.id);
+    const [definition, explanation] = body.split("<details");
+    expect(definition).toContain(entry.text);
+    if (entry.formula) expect(definition).toContain(entry.formula);
+    expect(explanation.split(">")[0]).not.toMatch(/\bopen\b/);
+    expect(explanation).toContain("通俗讲解与例子");
+    for (const copy of [entry.plain, entry.example, entry.takeaway]) {
+      expect(copy.trim().length).toBeGreaterThan(0);
+      expect(explanation.split("</details>")[0]).toContain(copy);
     }
   }
 });

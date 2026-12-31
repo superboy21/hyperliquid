@@ -420,7 +420,14 @@ describe("MixedAnalyticsDashboard pair-trade scenario cards", () => {
       expect(markup.indexOf(link)).toBeGreaterThan(markup.indexOf("资金费率与流动性"));
       expect(markup).toMatch(/<a [^>]*target="_blank"[^>]*>配对套利说明书/);
     }
-    expect(render("ols")).not.toContain("/search/pair-guide");
+    expect(render("ols")).not.toContain('href="/search/pair-guide"');
+  });
+
+  test("links rolling beta dispersion directly to its guide entry in both diagnostic views", () => {
+    for (const view of ["pair-trade", "ols"] as const) {
+      const markup = render(view);
+      expect(markup).toMatch(/滚动 β 相对离散度<a [^>]*href="\/search\/pair-guide#dispersion"/);
+    }
   });
 
   test("renders covered daily funding and blanks missing daily coverage", () => {

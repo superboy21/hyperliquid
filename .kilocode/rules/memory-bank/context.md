@@ -2,7 +2,7 @@
 
 ## Current State
 
-- `/search/pair-guide` is the Chinese 配对套利说明书. A link below the pair-trade metrics opens it in a separate tab to preserve analysis state. The static guide and its searchable chapter/entry navigation share `src/app/search/pair-guide/guide-content.ts`; keep its examples, index terms and sample thresholds in sync with the dashboard.
+- `/search/pair-guide` is the Chinese 配对套利说明书. A link below the pair-trade metrics opens it in a separate tab to preserve analysis state. Both diagnostics views also link rolling β dispersion to `#dispersion`. The static guide and searchable navigation share `src/app/search/pair-guide/guide-content.ts`. Each entry has a visible definition plus independently collapsed plain-language explanation, example and takeaway. Keep examples, index terms and sample thresholds in sync with the dashboard.
 
 - `/search` always shows the half-life card in pair trading and OLS. Valid AR(1) estimates show elapsed time, candle count and interval even if ADF fails or is unavailable, with a caution in those cases. Insufficient samples, degenerate residuals, zero persistence and nonconvergence are distinguished.
 

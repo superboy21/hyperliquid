@@ -28,7 +28,7 @@ export default function PairGuidePage() {
             <div>
               <p className="text-xs font-semibold tracking-[0.16em] text-violet-300">使用指南</p>
               <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">配对套利说明书</h1>
-              <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">从快速上手到指标口径，按章节阅读，或搜索想了解的指标。</p>
+              <p className="mt-3 max-w-2xl text-sm leading-7 text-gray-400 sm:text-base">按章节阅读或搜索指标；每个条目都可展开通俗讲解与例子。</p>
             </div>
             <span className="rounded-full border border-violet-400/25 bg-violet-400/10 px-3 py-1.5 text-xs text-violet-200">配对交易 · 参考手册</span>
           </div>
@@ -59,11 +59,21 @@ export default function PairGuidePage() {
                         <p className="text-[11px] font-semibold tracking-wide text-gray-400">计算方式</p>
                         <p className="mt-1.5 whitespace-pre-line break-words font-mono text-sm leading-6 text-cyan-200">{entry.formula}</p>
                       </div>}
-                      {entry.example && <div className="mt-4 rounded-r-lg border-l-2 border-violet-400/70 bg-violet-400/[0.07] px-4 py-3">
-                        <p className="text-xs font-semibold text-violet-300">举个例子</p>
-                        <p className="mt-1 whitespace-pre-line text-sm leading-7 text-gray-300">{entry.example}</p>
-                      </div>}
                       {entry.note && <p className="mt-4 whitespace-pre-line text-xs leading-6 text-amber-200/80"><span className="font-semibold">注意：</span>{entry.note}</p>}
+                      <details className="group mt-4 rounded-lg border border-violet-400/20 bg-violet-400/[0.06]">
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm font-medium text-violet-200 transition-colors hover:bg-violet-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400">
+                          <span>通俗讲解与例子<span className="sr-only">：{entry.title}</span></span>
+                          <span aria-hidden="true" className="text-violet-300 transition-transform group-open:rotate-180">⌄</span>
+                        </summary>
+                        <div className="space-y-4 border-t border-violet-400/15 px-4 py-4">
+                          <p className="whitespace-pre-line text-sm leading-7 text-gray-200">{entry.plain}</p>
+                          <div className="border-l-2 border-violet-400/60 pl-3">
+                            <p className="text-xs font-semibold text-violet-300">举个例子</p>
+                            <p className="mt-1 whitespace-pre-line text-sm leading-7 text-gray-300">{entry.example}</p>
+                          </div>
+                          <p className="whitespace-pre-line text-sm leading-7 text-gray-300"><span className="font-semibold text-violet-200">怎么看：</span>{entry.takeaway}</p>
+                        </div>
+                      </details>
                     </article>
                   ))}
                 </div>

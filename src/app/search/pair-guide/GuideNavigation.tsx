@@ -40,7 +40,7 @@ export default function GuideNavigation({ sections }: { sections: GuideNavigatio
             className="w-full rounded-lg border border-gray-600 bg-gray-950 px-3 py-2.5 text-sm text-white placeholder:text-gray-500 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-400/30"
           />
         </div>
-        <p className="mt-2 text-xs leading-5 text-gray-400">搜索后可跳到对应条目，正文始终完整显示。</p>
+        <p className="mt-2 text-xs leading-5 text-gray-400">点击搜索结果跳到条目，展开「通俗讲解与例子」看演示。</p>
         {term && (
           <div className="mt-3 border-t border-gray-700 pt-3">
             <div className="flex items-center justify-between gap-2">
