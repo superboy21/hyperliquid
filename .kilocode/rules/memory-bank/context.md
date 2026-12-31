@@ -2,6 +2,8 @@
 
 ## Current State
 
+- `/search` pair-trade and OLS diagnostics show simple-return α below return R². The signed percentage per selected candle uses the same regression's `intercept` (pair-trade fit window / OLS full preset), not the log-price α or applied trading β. Missing fits show `--`; a valid intercept remains visible even when R² is undefined.
+
 - Omni Swap 2/7/30-day averages are estimates per covered calendar day through the latest 17:00 New York cutoff, not per payment. Already-adjusted annual forecasts are allocated once to covered dates: Friday–Sunday for Friday index/commodity carry, estimated T+2 value dates for FX/metals (Wednesday covers Friday–Sunday). At least 80% of requested days must have paired samples. Unknown schedules and uncertain gaps are not filled. Official rates remain unchanged; three-day labels are estimates from the next official payment time or recent Tape timing for the previous one. The public API lacks actual covered dates, holiday flags and a last-payment timestamp.
 
 - `/search` displays Omni Swap `funding.next` and `funding.last` in the prediction and latest settlement columns respectively. Each shows official signed annual rates for both sides; hover shows the single-payment rate and direction (positive: long pays, short receives). Missing values stay separate from zero. These paired rates are not collapsed into a single sort or strategy value. Omni Perp `last` is not a settlement.

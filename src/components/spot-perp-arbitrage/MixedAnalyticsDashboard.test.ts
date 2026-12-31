@@ -266,6 +266,36 @@ function render(view: "pair-trade" | "ols", result = mixedResult(), volatility?:
 }
 
 describe("MixedAnalyticsDashboard historical risk cards", () => {
+  test("shows fitted return alpha as a signed per-candle percent independently of trade beta and R²", () => {
+    for (const [intercept, expected] of [
+      [0.0015, "+0.150000%"],
+      [-0.00001234, "-0.001234%"],
+      [0, "+0.000000%"],
+      [null, "--"],
+    ] as const) {
+      const markup = renderPairTrade({
+        pairTradeBetaSource: "custom",
+        simpleReturnRegression: intercept === null
+          ? { available: false, value: null, reason: "insufficient-returns" }
+          : { available: true, value: { beta: 0.8, intercept, rSquared: 0.374, returnCount: 758 }, reason: null },
+      });
+      const text = markup.replace(/<[^>]+>/g, "");
+      expect(text).toContain(`简单收益率回归截距 α（每根 K 线）${expected}`);
+    }
+  });
+
+  test("OLS still shows return alpha when constant leg1 returns make R² undefined", () => {
+    const markup = renderPairTrade({
+      view: "ols",
+      simpleReturnRegression: {
+        available: true, value: { beta: 0, intercept: 0.002, rSquared: null, returnCount: 30 }, reason: null,
+      },
+    });
+    const text = markup.replace(/<[^>]+>/g, "");
+    expect(text).toContain("简单收益率回归 R²--");
+    expect(text).toContain("简单收益率回归截距 α（每根 K 线）+0.200000%");
+  });
+
   test("renders the pair-trade annualized volatility card for mixed and legacy perp pairs", () => {
     const volatility: PairHistoricalVolatility = {
       sampleCount: 17,

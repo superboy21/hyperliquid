@@ -575,8 +575,8 @@ function groupedDiagnosticCards({
     values: betaValues,
   };
 
-  const rSquaredCard: GroupedCard = {
-    title: "拟合优度 R²",
+  const regressionCard: GroupedCard = {
+    title: "拟合优度 R² 与收益率截距 α",
     values: [
       {
         label: "对数价格 OLS R²",
@@ -590,10 +590,16 @@ function groupedDiagnosticCards({
         sub: `腿1 收益率对腿2 收益率 · 按所选 K 线周期的每根收益率（收益回归）${simpleModel ? ` · ${simpleModel.returnCount} 个收益率样本` : ""}`,
         tone: "text-emerald-200",
       },
+      {
+        label: "简单收益率回归截距 α（每根 K 线）",
+        value: signedPercent(simpleModel ? simpleModel.intercept * 100 : null, 6),
+        sub: "腿2 收益率为 0 时，模型估计的腿1 收益率。使用收益率回归 β，不随交易配比变化。",
+        tone: "text-emerald-200",
+      },
     ],
   };
 
-  return [varCard, betaCard, rSquaredCard];
+  return [varCard, betaCard, regressionCard];
 }
 
 function GroupedDiagnosticCards({ cards }: { cards: GroupedCard[] }) {
